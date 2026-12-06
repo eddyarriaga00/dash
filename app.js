@@ -980,6 +980,82 @@ function nbaCard() {
         <div class="gs">${g.state === 'in' ? '<i></i>' : ''}${g.state === 'pre' ? new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : esc(g.detail)}</div></div>`).join('')}</div>`}
   </section>`;
 }
+/* ---------- Fortnite item shop (fortnite-api.com, no key) ---------- */
+let FN = { day: '', items: null, err: false, at: 0 };
+try { const c = JSON.parse(localStorage.getItem('dash.fn')); if (c && Array.isArray(c.items)) FN = { ...FN, ...c, err: false }; } catch {}
+function fnItem(x) {
+  const b = x.brItems || [], car = (x.cars || [])[0], ins = (x.instruments || [])[0], tr = (x.tracks || [])[0], lego = (x.legoKits || [])[0], f = b[0];
+  const name = x.bundle?.name || f?.name || car?.name || ins?.name || lego?.name || (tr ? `${tr.title} · ${tr.artist}` : '');
+  const img = x.bundle?.image || (b.length === 1 && (f.images?.icon || f.images?.featured)) || x.newDisplayAsset?.renderImages?.[0]?.image || f?.images?.featured || f?.images?.icon || car?.images?.large || car?.images?.small
+    || ins?.images?.large || ins?.images?.small || lego?.images?.large || lego?.images?.small || tr?.albumArt || '';
+  const type = x.bundle ? 'Bundle' : f ? f.type?.displayValue || 'Item' : car ? 'Car' : ins ? 'Instrument' : tr ? 'Jam Track' : lego ? 'LEGO' : 'Item';
+  const c = x.colors || {}, col = k => c[k] && /^[0-9a-f]{6,8}$/i.test(c[k]) ? '#' + c[k].slice(0, 6) : '';
+  return { k: x.offerId, name, img, type, price: x.finalPrice, reg: x.regularPrice, in: Date.parse(x.inDate), out: Date.parse(x.outDate),
+    sec: (x.layout?.name || 'Other').trim(), rarity: f?.rarity?.displayValue || car?.rarity?.displayValue || '', set: f?.set?.value || '',
+    desc: f?.description || car?.description || ins?.description || '', c1: col('color1'), c2: col('color2') || col('color3'),
+    ids: [...b.map(y => y.id), car?.id, ins?.id, lego?.id, tr?.id].filter(Boolean), track: !!tr && !f };
+}
+async function loadFN(force) {
+  if (layout().hidden.includes('fortnite')) return;
+  const day = new Date().toISOString().slice(0, 10); // the shop resets at midnight UTC
+  if (!force && FN.items && FN.day === day && Date.now() - FN.at < 30 * 6e4) return;
+  try {
+    const j = await (await fetch('https://fortnite-api.com/v2/shop')).json();
+    const items = (j.data?.entries || []).map(fnItem).filter(x => x.name && x.img);
+    if (!items.length) throw new Error('empty');
+    FN = { day, items, err: false, at: Date.now() };
+    try { localStorage.setItem('dash.fn', JSON.stringify(FN)); } catch {}
+  } catch { FN.err = true; }
+  const el = $('#fortnite'); if (el) el.outerHTML = fortniteCard();
+}
+const fnWish = () => S.fnWish || [];
+const fnWished = it => fnWish().some(w => it.ids.includes(w.id) || w.name === it.name);
+function fnReset() { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.getTime(); }
+const VB = '<img class="vb" src="https://fortnite-api.com/images/vbuck.png" alt="V-Bucks">';
+const fnTile = it => `<button class="fn-tile ${fnWished(it) ? 'wish' : ''}" data-a="fnItem" data-k="${esc(it.k)}" style="--c1:${it.c1 || '#3a3f6b'};--c2:${it.c2 || '#1d2040'}">
+  <img src="${esc(it.img)}" alt="" loading="lazy"><span class="fn-n">${esc(it.name)}</span><span class="fn-p">${VB}${it.price.toLocaleString()}${it.reg > it.price ? ` <s>${it.reg.toLocaleString()}</s>` : ''}</span>${fnWished(it) ? '<i>⭐</i>' : ''}</button>`;
+function fortniteCard() {
+  const now = Date.now(), all = (FN.items || []).filter(x => !x.track), day = new Date().toISOString().slice(0, 10);
+  const head = secHead('🛒 Fortnite shop', FN.items ? `<button class="link-btn" data-a="fnAll">See all ›</button>` : '');
+  if (!FN.items) return `<section class="card" id="fortnite">${head}${FN.err ? '<div class="muted">Couldn’t load the item shop. Pull down to try again.</div>' : `<div class="cd-row">${'<div class="skel fn-sk"></div>'.repeat(4)}</div>`}</section>`;
+  const fresh = all.filter(x => new Date(x.in).toISOString().slice(0, 10) === day);
+  const leaving = all.filter(x => x.out - now < 864e5 && !fresh.includes(x));
+  const wish = all.filter(fnWished);
+  const row = (title, list) => list.length ? `<div class="fn-sec"><small>${title}</small><div class="cd-row">${list.slice(0, 14).map(fnTile).join('')}</div></div>` : '';
+  return `<section class="card" id="fortnite">${head}
+    <div class="fn-sum">Resets in <b>${hmin(fnReset() - now)}</b> · ${all.length} items${FN.err ? ' · showing saved shop' : ''}</div>
+    ${wish.length ? `<div class="fn-wish">⭐ On your wishlist and in the shop now: <b>${wish.map(x => esc(x.name)).join(', ')}</b></div>` : ''}
+    ${row(fresh.length ? 'New today' : 'In the shop', fresh.length ? fresh : all)}
+    ${row('Leaving tonight', leaving)}
+  </section>`;
+}
+function fnItemSheet(it) {
+  const now = Date.now(), w = fnWished(it), days = Math.ceil((it.out - now) / 864e5);
+  openSheet(`<div class="fn-big" style="--c1:${it.c1 || '#3a3f6b'};--c2:${it.c2 || '#1d2040'}"><img src="${esc(it.img)}" alt=""></div>
+    <div class="sheet-title" style="margin:12px 0 2px">${esc(it.name)}</div>
+    <div class="muted" style="font-size:13px">${esc([it.rarity, it.type, it.set && it.set + ' set'].filter(Boolean).join(' · '))}</div>
+    ${it.desc ? `<p style="margin:10px 0 0;font-size:14px">${esc(it.desc)}</p>` : ''}
+    <div class="fn-facts"><div><small>Price</small><b>${VB}${it.price.toLocaleString()}</b>${it.reg > it.price ? `<em>was ${it.reg.toLocaleString()}</em>` : ''}</div>
+      <div><small>Leaves</small><b>${it.out - now < 864e5 ? 'Tonight' : days > 20 ? 'Later this month' : new Date(it.out).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</b></div>
+      <div><small>Section</small><b>${esc(it.sec)}</b></div></div>
+    <button class="btn ${w ? 'secondary' : ''}" style="width:100%;margin-top:14px" data-a="fnWish" data-k="${esc(it.k)}">${w ? '★ On your wishlist (tap to remove)' : '☆ Add to wishlist'}</button>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">Wishlisted items show at the top of the shop card whenever they come back.</p>`);
+}
+let FNQ = { q: '', sec: '' };
+function fnAllBody() {
+  const { q, sec } = FNQ;
+  const all = FN.items || [], secs = [...new Set(all.map(x => x.sec))].sort((a, b) => (a === 'Other') - (b === 'Other') || (a === 'Jam Tracks') - (b === 'Jam Tracks'));
+  const list = all.filter(x => (!sec ? !x.track : x.sec === sec) && (!q || x.name.toLowerCase().includes(q.toLowerCase())));
+  const groups = sec ? [[sec, list]] : secs.map(s => [s, list.filter(x => x.sec === s)]).filter(g => g[1].length);
+  return `<div class="chip-row" style="margin-bottom:6px"><button class="habit-chip ${!sec ? 'on' : ''}" data-a="fnSec" data-v="">All</button>${secs.map(s => `<button class="habit-chip ${s === sec ? 'on' : ''}" data-a="fnSec" data-v="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+    ${groups.length ? groups.map(([s, l]) => `<div class="fn-sec"><small>${esc(s)}</small><div class="fn-grid">${l.map(fnTile).join('')}</div></div>`).join('') : '<div class="muted">Nothing matches.</div>'}`;
+}
+function fnAllSheet() {
+  FNQ = { q: '', sec: '' };
+  openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">Item shop</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    <input class="input" id="fn-q" type="search" placeholder="Search the shop" style="margin-bottom:8px">
+    <div id="fn-all">${fnAllBody()}</div>`, { full: true, onMount: sh => $('#fn-q', sh).addEventListener('input', e => { FNQ.q = e.target.value; $('#fn-all').innerHTML = fnAllBody(); }) });
+}
 /* ---------- GTA 6: the latest news, patches and Rockstar posts ---------- */
 let GTA = { ts: 0, items: null, err: false };
 try { const c = JSON.parse(localStorage.getItem('dash.gta')); if (c && Array.isArray(c.items)) GTA = { ts: c.ts || 0, items: c.items, err: false }; } catch {}
@@ -1638,7 +1714,7 @@ function stocksCard() {
         <div class="px"><b>${x.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><span class="chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${ch.toFixed(2)}%</span></div></div>`; }).join('')}</div>`}
   </section>`;
 }
-const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
+const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
 
 /* =========================================================
    FOCUS TIMER
@@ -1694,7 +1770,7 @@ let sw = null, swipeEndedAt = 0;
 let ptr = null;
 async function refreshAll() {
   PF.ts = 0; ANI.day = ''; CAL.ts = 0;
-  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
+  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
   softRender();
 }
 document.addEventListener('touchstart', e => {
@@ -1802,6 +1878,7 @@ function viewHome() {
     sleep: () => sleepCard(),
     releases: () => releasesCard(),
     gta: () => gtaCard(),
+    fortnite: () => fortniteCard(),
     today: () => `<section class="card">
     <div class="today ${ringsDrawn ? '' : 'draw'}">
       <div class="ring-wrap">${rings([tt.total ? tt.done.length / tt.total : 0, dueH.length ? nDone / dueH.length : 0, sessions / FOCUS_GOAL])}</div>
@@ -1944,10 +2021,10 @@ function searchResults(q) {
 }
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
-const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
+const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
   moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 NBA', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
 const SECTIONS = [['top', '', ['routine', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
-  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['spotify', 'releases', 'nba', 'anime']], ['tools', 'Tools', ['links', 'tools', 'countdowns']], ['gta', 'GTA 6', ['gta']]];
+  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['spotify', 'releases', 'fortnite', 'nba', 'anime']], ['tools', 'Tools', ['links', 'tools', 'countdowns']], ['gta', 'GTA 6', ['gta']]];
 // Pay, spending, bills and stocks live in the Money tab, so home shows a one-card summary by default.
 const LAYOUT_DEFAULT = () => ({ v: 2, sections: [], hidden: ['pay', 'spend', 'bills', 'stocks'], collapsed: [] });
 function layout() { if (!S.layout || S.layout.v !== 2) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); } return S.layout; }
@@ -2859,6 +2936,14 @@ const A = {
   sleepSheet: () => sleepSheet(),
   sleepGoal: el => { S.sleep = { ...sleepCfg(), goal: +el.dataset.v }; save(); hapt(); document.querySelectorAll('#sl-goal .chip').forEach(b => b.classList.toggle('on', b === el)); },
   gtaRefresh: async () => { hapt(); await loadGTA(true); toast(GTA.err ? 'Couldn’t reach the news feed' : 'GTA 6 news updated'); },
+  fnItem: el => { const it = (FN.items || []).find(x => x.k === el.dataset.k); if (it) { hapt(); fnItemSheet(it); } },
+  fnAll: () => { hapt(); fnAllSheet(); },
+  fnSec: el => { FNQ.sec = el.dataset.v; hapt(); const b = $('#fn-all'); if (b) b.innerHTML = fnAllBody(); },
+  fnWish: el => {
+    const it = (FN.items || []).find(x => x.k === el.dataset.k); if (!it) return;
+    const on = fnWished(it); S.fnWish = on ? fnWish().filter(w => !(it.ids.includes(w.id) || w.name === it.name)) : [...fnWish(), { id: it.ids[0] || '', name: it.name }];
+    save(); hapt(); toast(on ? 'Removed from your wishlist' : `⭐ Watching for ${it.name}`); fnItemSheet(it); const c = $('#fortnite'); if (c) c.outerHTML = fortniteCard();
+  },
   gtaOnly: el => { GTA.only = !!el.dataset.v; GTA.more = false; hapt(); const c = $('#gta'); if (c) c.outerHTML = gtaCard(); },
   gtaMore: () => { GTA.more = !GTA.more; const el = $('#gta'); if (el) el.outerHTML = gtaCard(); },
   relCountdown: el => { S.countdowns.push({ id: uid(), title: el.dataset.t.slice(0, 30), date: el.dataset.k, emoji: el.dataset.e, yearly: false }); save(); hapt(); render(); toast(`Counting down to ${el.dataset.t}`); },

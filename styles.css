@@ -1058,3 +1058,25 @@ body::before { display: none; }                                   /* flat backgr
 .htab.on { background: var(--accent); color: #fff; }
 #hpane.swap { animation: hswap .22s ease-out; }
 @keyframes hswap { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* ---------- v42: scores switch, free games, movies, next episodes ---------- */
+.lg-sw { display: inline-flex; background: var(--surface-2); border-radius: 9px; padding: 2px; }
+.lg-sw button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 650; padding: 4px 10px; border-radius: 7px; cursor: pointer; }
+.lg-sw button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.fg { flex: none; width: 200px; scroll-snap-align: start; color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: 4px; }
+.fg img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; background: var(--surface-2); }
+.fg b { font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fg small { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.fg small em { font-style: normal; font-weight: 700; font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 99px; }
+.fg small s { opacity: .7; }
+.fg-sk { flex: none; width: 200px; height: 150px; border-radius: 12px; }
+.mvr { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: .5px solid var(--border); }
+.fn-sec + .mvr, .mvr:first-child { border-top: 0; }
+.mv-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mv-t b { font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-t small { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-go { flex: none; border: 0; font: inherit; font-size: 13px; font-weight: 650; color: var(--accent); background: var(--accent-soft); padding: 6px 12px; border-radius: 99px; text-decoration: none; cursor: pointer; }
+.mv-win { font-size: 13.5px; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); margin-bottom: 8px; }
+.mvr.tv { cursor: pointer; }
+.mvr.tv img { width: 40px; height: 56px; object-fit: cover; border-radius: 7px; flex: none; background: var(--surface-2); }
+.rel-d.hot { background: var(--accent); color: #fff; }

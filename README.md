@@ -43,6 +43,11 @@ python3 -m http.server 8787
 - **Sleep:** when to be in bed for 7, 8 or 9 hours, based on your usual wake time or an early shift (drive + get-ready time). Optional bedtime notification 30 min before.
 - **Coming soon:** big movies, games, sports and anime dates; tap + to make a countdown.
 - **Fortnite shop:** today's item shop, new items and what's leaving tonight; star items to get flagged when they're back.
+- **Home tabs:** Today, Work, Fun, Money and Tools; tap or swipe between them.
+- **Scores:** NBA today or NFL this week.
+- **Movies:** what is in theaters and coming soon, a Times button for showtimes near you, your theaters, and when you are free after work.
+- **Next episodes:** add shows and see when the next episode airs (TVmaze).
+- **Free games:** free-to-keep games on Epic, Steam and GOG (GamerPower).
 - **GTA 6 updates:** the latest GTA 6 news, patches and Rockstar posts at the bottom of Home.
 - **Pull to refresh:** pull down at the top of Home to reload weather, shifts, stocks, StockBot, Spotify, scores and sync.
 - **Rings, haptics, badge:** Fitness-style rings for tasks, habits and focus; light haptics on iPhone; the app icon shows tasks due.

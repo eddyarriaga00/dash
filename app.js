@@ -954,12 +954,15 @@ function citySearch(q) {
 /* =========================================================
    LIVE WIDGETS: NBA scores (ESPN) + anime airing today (AniList)
    ========================================================= */
-let NBA = { ts: 0, games: null }, ANI = { day: '', list: null };
+let NBA = { ts: 0, games: null, lg: '' }, ANI = { day: '', list: null };
+const LEAGUE = () => { try { return localStorage.getItem('dash.lg') || 'nba'; } catch { return 'nba'; } };
 async function loadNBA(force) {
-  if (!S.widgets.nba || (!force && Date.now() - NBA.ts < 45e3)) return;
-  NBA.ts = Date.now();
+  const lg = LEAGUE();
+  if (!S.widgets.nba || (!force && NBA.lg === lg && Date.now() - NBA.ts < 45e3)) return;
+  if (NBA.lg !== lg) NBA.games = null;
+  NBA.ts = Date.now(); NBA.lg = lg;
   try {
-    const j = await (await fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard')).json();
+    const j = await (await fetch(`https://site.api.espn.com/apis/site/v2/sports/${lg === 'nfl' ? 'football/nfl' : 'basketball/nba'}/scoreboard`)).json();
     NBA.games = (j.events || []).map(e => {
       const c = e.competitions[0], side = s => { const x = c.competitors.find(y => y.homeAway === s); return { abbr: x.team.abbreviation, logo: x.team.logo, score: x.score, win: x.winner }; };
       return { state: e.status.type.state, detail: e.status.type.shortDetail, date: e.date, home: side('home'), away: side('away') };
@@ -974,11 +977,136 @@ function nbaCard() {
   const games = [...(NBA.games || [])].sort((a, b) => fav(b) - fav(a) || order[a.state] - order[b.state] || a.date.localeCompare(b.date));
   const team = (t, g) => `<div class="tm ${g.state === 'post' && !t.win ? 'lost' : ''}"><img src="${esc(t.logo)}" alt="" loading="lazy"><b>${esc(t.abbr)}</b><span>${g.state === 'pre' ? '' : esc(t.score)}</span></div>`;
   return `<section class="card" id="nba">
-    ${secHead('🏀 NBA today', `<a class="link-btn" href="https://eddyarriaga00.github.io/NBA-Tracker-STATS-APP/" target="_blank" rel="noopener">Open app</a>`)}
-    ${!NBA.games ? '<div class="muted">Loading scores…</div>' : !games.length ? '<div class="muted">No games today.</div>' : `<div class="cd-row">${games.map(g => `
+    ${secHead(LEAGUE() === 'nfl' ? '🏈 NFL this week' : '🏀 NBA today', `<span class="lg-sw">${[['nba', 'NBA'], ['nfl', 'NFL']].map(([k, n]) => `<button class="${LEAGUE() === k ? 'on' : ''}" data-a="league" data-v="${k}">${n}</button>`).join('')}</span>`)}
+    ${!NBA.games ? '<div class="cd-row">' + '<div class="skel" style="flex:none;width:132px;height:104px;border-radius:18px"></div>'.repeat(3) + '</div>' : !games.length ? `<div class="muted">No ${LEAGUE() === 'nfl' ? 'NFL games this week' : 'games today'}.</div>` : `<div class="cd-row">${games.map(g => `
       <div class="game ${fav(g) ? 'fav' : ''} ${g.state}">${team(g.away, g)}${team(g.home, g)}
-        <div class="gs">${g.state === 'in' ? '<i></i>' : ''}${g.state === 'pre' ? new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : esc(g.detail)}</div></div>`).join('')}</div>`}
+        <div class="gs">${g.state === 'in' ? '<i></i>' : ''}${g.state === 'pre' ? (dayDiff(new Date(), new Date(g.date)) ? new Date(g.date).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' : '') + new Date(g.date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : esc(g.detail)}</div></div>`).join('')}</div>`}
   </section>`;
+}
+/* ---------- cached JSON for the fun cards (keeps the last good copy for offline / errors) ---------- */
+const jcache = {
+  get(k) { try { return JSON.parse(localStorage.getItem('dash.c.' + k)) || null; } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('dash.c.' + k, JSON.stringify({ at: Date.now(), v })); } catch { } },
+};
+async function cached(k, maxAge, fn) {
+  const c = jcache.get(k); if (c && Date.now() - c.at < maxAge) return c.v;
+  try { const v = await fn(); jcache.set(k, v); return v; } catch { return c ? c.v : null; }
+}
+const shortDay = t => { const n = dayDiff(new Date(), new Date(t)); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n > 1 && n < 7 ? new Date(t).toLocaleDateString(undefined, { weekday: 'long' }) : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+
+/* ---------- 🎁 Free games: Epic weekly freebies and other free-to-keep PC games (GamerPower) ---------- */
+let FREE = null;
+async function loadFree() {
+  if (layout().hidden.includes('free')) return;
+  if (FREE && Date.now() - FREE.at < 30 * 6e4) return;
+  const v = await cached('free', 60 * 6e4, async () => {
+    const j = await (await fetch('https://www.gamerpower.com/api/filter?platform=epic-games-store.steam.gog&type=game&sort-by=popularity')).json();
+    if (!Array.isArray(j)) throw new Error('bad');
+    return j.slice(0, 12).map(g => ({ id: g.id, t: g.title.replace(/\s*\((Epic Games|Steam|GOG)\)\s*Giveaway$/i, '').replace(/\s*(Key\s*)?Giveaway$/i, '').replace(/\s*\((Epic Games|Steam|GOG)\)\s*$/i, ''), img: g.thumbnail, worth: g.worth, end: g.end_date, url: g.open_giveaway_url || g.gamerpower_url, where: /epic/i.test(g.platforms) ? 'Epic' : /steam/i.test(g.platforms) ? 'Steam' : /gog/i.test(g.platforms) ? 'GOG' : 'PC' }));
+  });
+  FREE = { at: Date.now(), list: v };
+  const el = $('#free'); if (el) el.outerHTML = freeCard();
+}
+function freeCard() {
+  const head = secHead('🎁 Free games', '<a class="link-btn" href="https://store.epicgames.com/free-games" target="_blank" rel="noopener">Epic ›</a>');
+  if (!FREE) return `<section class="card" id="free">${head}<div class="cd-row">${'<div class="skel fg-sk"></div>'.repeat(3)}</div></section>`;
+  if (!FREE.list || !FREE.list.length) return `<section class="card" id="free">${head}<div class="muted">${FREE.list ? 'No free games right now.' : 'Couldn’t load free games.'}</div></section>`;
+  const ends = e => { const t = Date.parse(String(e).replace(' ', 'T')); if (!t) return 'Free for now'; const d = Math.ceil((t - Date.now()) / 864e5); return d <= 0 ? 'Ends today' : d === 1 ? 'Ends tomorrow' : `${d} days left`; };
+  return `<section class="card" id="free">${head}<div class="cd-row">${FREE.list.map(g => `<a class="fg" href="${esc(g.url)}" target="_blank" rel="noopener">
+    <img src="${esc(g.img)}" alt="" loading="lazy"><b>${esc(g.t)}</b><small><em>${g.where}</em>${g.worth && g.worth !== 'N/A' ? `<s>${esc(g.worth)}</s> ` : ''}${ends(g.end)}</small></a>`).join('')}</div></section>`;
+}
+
+/* ---------- 🍿 Movies: what's in theaters, what's next, and a quick way to see times ---------- */
+let MOV = null;
+async function loadMovies() {
+  if (layout().hidden.includes('movies')) return;
+  if (MOV && Date.now() - MOV.at < 60 * 6e4) return;
+  const to = new Date(), from = addDays(new Date(), -35), d = x => x.toISOString().slice(0, 10);
+  const q = `SELECT ?f (SAMPLE(?t) AS ?title) (MIN(?date) AS ?d) (MAX(?l) AS ?links) WHERE { ?f wdt:P31 wd:Q11424; p:P577 ?st. ?st ps:P577 ?date; pq:P291 wd:Q30.
+    FILTER(?date >= "${d(from)}"^^xsd:dateTime && ?date <= "${d(to)}T23:59:59"^^xsd:dateTime) ?f wikibase:sitelinks ?l. FILTER(?l > 9)
+    ?f rdfs:label ?t FILTER(lang(?t)="en") } GROUP BY ?f ORDER BY DESC(?links) LIMIT 10`;
+  const v = await cached('movies', 6 * 36e5, async () => {
+    const j = await (await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), { headers: { Accept: 'application/sparql-results+json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined })).json();
+    return j.results.bindings.map(b => ({ t: b.title.value, d: b.d.value.slice(0, 10) }));
+  });
+  MOV = { at: Date.now(), now: v || [] };
+  const el = $('#movies'); if (el) el.outerHTML = moviesCard();
+}
+const timesUrl = t => 'https://www.google.com/search?q=' + encodeURIComponent(`${t} showtimes near me`);
+// When you're free to catch a movie today: after your shift (plus the drive), or all day if you're off.
+function movieWindow() {
+  const now = Date.now(), today = dkey(), sh = shifts().filter(e => !e.allDay && dkey(new Date(e.start)) === today).sort((a, b) => b.end - a.end)[0];
+  if (!sh) return shifts().length ? '🏖️ You’re off today. Any showtime works.' : '';
+  const free = sh.end + (fromPlace().mins || 0) * 6e4;
+  if (free > atTime(today, '22:30')) return '';
+  return now < free ? `💼 Free after <b>${tm(free)}</b> today, so look for shows after that.` : '🌙 You’re off work for the night.';
+}
+function moviesCard() {
+  const today = dkey(), soon = RELEASES.filter(r => r[1] === '🎬' && r[0] > today).slice(0, 3), out = MOV ? MOV.now : null;
+  const th = S.theaters || [], win = movieWindow();
+  const row = (t, sub, extra = '') => `<div class="mvr"><span class="mv-t"><b>${esc(t)}</b><small>${sub}</small></span>${extra}<a class="mv-go" href="${esc(timesUrl(t))}" target="_blank" rel="noopener">Times</a></div>`;
+  return `<section class="card" id="movies">${secHead('🎬 Movies', '<button class="link-btn" data-a="theaters">Theaters ✎</button>')}
+    ${win ? `<div class="mv-win">${win}</div>` : ''}
+    ${th.length ? `<div class="chip-row" style="margin-bottom:8px">${th.map((x, i) => `<a class="habit-chip" href="${esc(x.url || timesUrl(x.name))}" target="_blank" rel="noopener">🎟️ ${esc(x.name)}</a>`).join('')}</div>` : ''}
+    <div class="fn-sec"><small>In theaters</small></div>
+    ${out === null ? '<div class="skel" style="height:44px;margin:4px 0"></div>'.repeat(3) : out.length ? out.slice(0, 4).map(m => row(m.t, `Out ${new Date(m.d + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`)).join('') : '<div class="muted">Couldn’t load what’s playing.</div>'}
+    ${soon.length ? `<div class="fn-sec"><small>Coming soon</small></div>${soon.map(r => row(r[2], `${parseKey(r[0]).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · in ${dayDiff(new Date(), parseKey(r[0]))}d`)).join('')}` : ''}
+  </section>`;
+}
+function theatersSheet() {
+  const th = S.theaters || [];
+  openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">Your theaters</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    <p class="muted" style="font-size:13px;margin:0 0 10px">Add the theaters you go to. Tapping one opens its showtimes. Paste the theater’s page link, or leave it blank to search for it.</p>
+    ${th.map((x, i) => `<div class="mvr"><span class="mv-t"><b>${esc(x.name)}</b><small>${esc(x.url ? x.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40) : 'Search for showtimes')}</small></span><button class="mv-go" data-a="theaterDel" data-i="${i}">Remove</button></div>`).join('')}
+    <label class="label">Theater name</label><input class="input" id="th-name" placeholder="e.g. AMC Classic">
+    <label class="label">Showtimes link (optional)</label><input class="input" id="th-url" type="url" inputmode="url" placeholder="https://">
+    <button class="btn" style="width:100%;margin-top:12px" data-a="theaterAdd">Add theater</button>`, { onClose: () => render() });
+}
+
+/* ---------- 📺 Next episodes for the shows you watch (TVmaze, no key) ---------- */
+let TV = {};
+async function loadTV(force) {
+  const shows = S.shows || []; if (!shows.length || layout().hidden.includes('tv')) return;
+  if (!force && TV.at && Date.now() - TV.at < 60 * 6e4) return;
+  TV.at = Date.now();
+  await Promise.all(shows.map(async s => {
+    TV[s.id] = await cached('tv' + s.id, 6 * 36e5, async () => {
+      const j = await (await fetch(`https://api.tvmaze.com/shows/${s.id}?embed[]=nextepisode&embed[]=previousepisode`)).json();
+      const ep = e => e && { s: e.season, n: e.number, name: e.name, at: e.airstamp ? Date.parse(e.airstamp) : Date.parse(e.airdate + 'T20:00') };
+      return { name: j.name, img: j.image?.medium || '', status: j.status, net: j.network?.name || j.webChannel?.name || '', next: ep(j._embedded?.nextepisode), prev: ep(j._embedded?.previousepisode), url: j.url };
+    });
+  }));
+  const el = $('#tv'); if (el) el.outerHTML = tvCard();
+}
+function tvCard() {
+  const shows = S.shows || [], now = Date.now();
+  const head = secHead('📺 Next episodes', '<button class="link-btn" data-a="tvAdd">+ Show</button>');
+  if (!shows.length) return `<section class="card" id="tv">${head}<div class="muted">Add the shows you watch and see when the next episode drops.</div><button class="chip" data-a="tvAdd" style="margin-top:10px">+ Add a show</button></section>`;
+  const rows = shows.map(s => ({ s, d: TV[s.id] })).sort((a, b) => (a.d?.next?.at || 9e15) - (b.d?.next?.at || 9e15));
+  return `<section class="card" id="tv">${head}${rows.map(({ s, d }) => {
+    const nx = d?.next, sub = !d ? 'Loading…' : nx ? `S${nx.s}E${nx.n} · ${shortDay(nx.at)} ${tm(nx.at)}${d.net ? ' · ' + esc(d.net) : ''}` : d.status === 'Ended' ? 'Show has ended' : d.prev ? `Last: S${d.prev.s}E${d.prev.n} · ${new Date(d.prev.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · no date for the next one yet` : 'No episode dates yet';
+    const badge = nx ? (nx.at - now < 864e5 ? `<span class="rel-d hot">${nx.at <= now ? 'Out' : hmin(nx.at - now)}</span>` : `<span class="rel-d">${Math.ceil((nx.at - now) / 864e5)}d</span>`) : '';
+    return `<div class="mvr tv" data-a="tvShow" data-id="${s.id}">${d?.img ? `<img src="${esc(d.img)}" alt="" loading="lazy">` : ''}<span class="mv-t"><b>${esc(d?.name || s.name)}</b><small>${sub}</small></span>${badge}</div>`;
+  }).join('')}</section>`;
+}
+function tvSearchSheet() {
+  openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">Add a show</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    <input class="input" id="tv-q" type="search" placeholder="Search shows, e.g. One Piece" autocomplete="off"><div id="tv-res" style="margin-top:8px"></div>`, {
+    onClose: () => render(),
+    onMount: sh => {
+      let t; $('#tv-q', sh).addEventListener('input', e => {
+        clearTimeout(t); const q = e.target.value.trim(); if (q.length < 2) return;
+        t = setTimeout(async () => {
+          try {
+            const j = await (await fetch('https://api.tvmaze.com/search/shows?q=' + encodeURIComponent(q))).json(), have = new Set((S.shows || []).map(x => x.id));
+            $('#tv-res').innerHTML = j.slice(0, 8).map(({ show: x }) => `<div class="mvr tv">${x.image?.medium ? `<img src="${esc(x.image.medium)}" alt="">` : ''}<span class="mv-t"><b>${esc(x.name)}</b><small>${esc([x.premiered?.slice(0, 4), x.network?.name || x.webChannel?.name, x.status].filter(Boolean).join(' · '))}</small></span>
+              ${have.has(x.id) ? '<span class="rel-add on">✓</span>' : `<button class="rel-add" data-a="tvPick" data-id="${x.id}" data-n="${esc(x.name)}" aria-label="Add ${esc(x.name)}">+</button>`}</div>`).join('') || '<div class="muted">No shows found.</div>';
+          } catch { $('#tv-res').innerHTML = '<div class="muted">Couldn’t search right now.</div>'; }
+        }, 300);
+      });
+      setTimeout(() => $('#tv-q', sh)?.focus(), 300);
+    },
+  });
 }
 /* ---------- Fortnite item shop (fortnite-api.com, no key) ---------- */
 let FN = { day: '', items: null, err: false, at: 0 };
@@ -1714,7 +1842,7 @@ function stocksCard() {
         <div class="px"><b>${x.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><span class="chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${ch.toFixed(2)}%</span></div></div>`; }).join('')}</div>`}
   </section>`;
 }
-const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
+const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
 
 /* =========================================================
    FOCUS TIMER
@@ -1770,7 +1898,7 @@ let sw = null, swipeEndedAt = 0;
 let ptr = null;
 async function refreshAll() {
   PF.ts = 0; ANI.day = ''; CAL.ts = 0;
-  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
+  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadTV(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
   softRender();
 }
 document.addEventListener('touchstart', e => {
@@ -1879,6 +2007,9 @@ function viewHome() {
     releases: () => releasesCard(),
     gta: () => gtaCard(),
     fortnite: () => fortniteCard(),
+    free: () => freeCard(),
+    movies: () => moviesCard(),
+    tv: () => tvCard(),
     today: () => `<section class="card">
     <div class="today ${ringsDrawn ? '' : 'draw'}">
       <div class="ring-wrap">${rings([tt.total ? tt.done.length / tt.total : 0, dueH.length ? nDone / dueH.length : 0, sessions / FOCUS_GOAL])}</div>
@@ -2026,10 +2157,10 @@ function searchResults(q) {
 }
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
-const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
-  moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 NBA', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
+const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
+  moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
 const SECTIONS = [['top', '', ['routine', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
-  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['spotify', 'releases', 'fortnite', 'nba', 'anime']], ['tools', 'Tools', ['links', 'tools', 'countdowns']], ['gta', 'GTA 6', ['gta']]];
+  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'movies', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'tools', 'countdowns']], ['gta', 'GTA 6', ['gta']]];
 // Pay, spending, bills and stocks live in the Money tab, so home shows a one-card summary by default.
 const LAYOUT_DEFAULT = () => ({ v: 2, sections: [], hidden: ['pay', 'spend', 'bills', 'stocks'], collapsed: [] });
 function layout() { if (!S.layout || S.layout.v !== 2) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); } return S.layout; }
@@ -2952,6 +3083,28 @@ const A = {
   sleepSheet: () => sleepSheet(),
   sleepGoal: el => { S.sleep = { ...sleepCfg(), goal: +el.dataset.v }; save(); hapt(); document.querySelectorAll('#sl-goal .chip').forEach(b => b.classList.toggle('on', b === el)); },
   gtaRefresh: async () => { hapt(); await loadGTA(true); toast(GTA.err ? 'Couldn’t reach the news feed' : 'GTA 6 news updated'); },
+  league: el => { if (el.classList.contains('on')) return; try { localStorage.setItem('dash.lg', el.dataset.v); } catch { } hapt(); loadNBA(true); const c = $('#nba'); if (c) c.outerHTML = nbaCard(); },
+  theaters: () => { hapt(); theatersSheet(); },
+  theaterAdd: () => {
+    const name = $('#th-name').value.trim(), url = $('#th-url').value.trim(); if (!name) return toast('Add a theater name');
+    if (url && !/^https:\/\//.test(url)) return toast('The link should start with https://');
+    S.theaters = [...(S.theaters || []), { name: name.slice(0, 40), url }]; save(); hapt(); theatersSheet();
+  },
+  theaterDel: el => { S.theaters = (S.theaters || []).filter((_, i) => i !== +el.dataset.i); save(); hapt(); theatersSheet(); },
+  tvAdd: () => { hapt(); tvSearchSheet(); },
+  tvPick: el => {
+    const id = +el.dataset.id; if ((S.shows || []).some(x => x.id === id)) return;
+    S.shows = [...(S.shows || []), { id, name: el.dataset.n }]; save(); hapt(); toast(`📺 Added ${el.dataset.n}`);
+    el.outerHTML = '<span class="rel-add on">✓</span>'; TV.at = 0;
+  },
+  tvShow: el => {
+    const s = (S.shows || []).find(x => x.id === +el.dataset.id), d = TV[+el.dataset.id]; if (!s) return; hapt();
+    openSheet(`<div class="sheet-title">${esc(d?.name || s.name)}</div>
+      ${d?.next ? `<p style="margin:0 0 6px">Next: <b>S${d.next.s}E${d.next.n}${d.next.name ? ' · ' + esc(d.next.name) : ''}</b><br>${new Date(d.next.at).toLocaleString(undefined, { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</p>` : ''}
+      ${d?.prev ? `<p class="muted" style="margin:0 0 12px;font-size:13px">Last aired: S${d.prev.s}E${d.prev.n} on ${new Date(d.prev.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>` : ''}
+      <div class="btn-row">${d?.url ? `<a class="btn secondary" href="${esc(d.url)}" target="_blank" rel="noopener" style="text-align:center">Show details</a>` : ''}<button class="btn danger" data-a="tvDel" data-id="${s.id}">Remove from your shows</button></div>`);
+  },
+  tvDel: el => { S.shows = (S.shows || []).filter(x => x.id !== +el.dataset.id); save(); closeSheet(); render(); toast('Removed'); },
   fnItem: el => { const it = (FN.items || []).find(x => x.k === el.dataset.k); if (it) { hapt(); fnItemSheet(it); } },
   fnAll: () => { hapt(); fnAllSheet(); },
   fnSec: el => { FNQ.sec = el.dataset.v; hapt(); const b = $('#fn-all'); if (b) b.innerHTML = fnAllBody(); },

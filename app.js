@@ -1938,18 +1938,23 @@ function viewHome() {
   </section>`,
   };
   P.moneySum = () => moneySummary();
-  const L = layout(), hidden = new Set(L.hidden), shut = new Set(L.collapsed);
-  const body = sectionOrder().map(([id, title, cards]) => {
-    const html = cards.filter(c => !hidden.has(c) && P[c]).map(c => P[c]()).filter(x => x && !/^<span id="week" hidden>/.test(x)).join('\n');
-    if (!html || !/<(section|div|a|button)\b/.test(html)) return html;
-    if (!title) return html;
-    return `<button class="sec-toggle ${shut.has(id) ? 'shut' : ''}" data-a="secToggle" data-id="${id}"><span>${title}</span>${I.chev}</button>${shut.has(id) ? '' : html}`;
-  }).join('\n');
+  // Home is split into tabs so you only scroll through one part of your day at a time.
+  const L = layout(), hidden = new Set(L.hidden), secs = sectionOrder(), cur = homeTab();
+  const cardsOf = ids => secs.filter(x => ids.includes(x[0])).flatMap(x => x[2]).filter(c => !hidden.has(c) && P[c]);
+  const tabs = HTABS.map(t => ({ t, n: cardsOf(t[2]).length, at: Math.min(...t[2].map(id => secs.findIndex(x => x[0] === id)).filter(i => i >= 0)) }))
+    .filter(x => x.n).sort((a, b) => (a.t[0] === 'today' ? -1 : b.t[0] === 'today' ? 1 : a.at - b.at));
+  const pick = tabs.find(x => x.t[0] === cur) || tabs[0];
+  const html = pick ? cardsOf(pick.t[2]).map(c => P[c]()).filter(x => x && !/^<span id="week" hidden>/.test(x)).join('\n') : '';
+  const bar = `<nav class="htabs" role="tablist">${tabs.map(({ t }) => `<button role="tab" class="htab ${t === pick.t ? 'on' : ''}" aria-selected="${t === pick.t}" data-a="homeTab" data-v="${t[0]}">${t[1]}</button>`).join('')}</nav>`;
+  const body = `${tabs.length > 1 ? bar : ''}<div id="hpane" data-tab="${pick ? pick.t[0] : ''}">${html && /<(section|div|a|button)\b/.test(html) ? html : '<div class="card muted" style="text-align:center">Nothing here yet. Turn cards on in Customize home.</div>'}</div>`;
   return hero + (drawn.brief = brief()) + body + `
   <div class="home-foot"><button class="chip" data-a="weeklyReview">📊 Weekly review</button><button class="chip" data-a="customizeHome">⚙️ Customize home</button></div>`;
 }
 
 // One row at the top of home: the few things that matter right now.
+const HTABS = [['today', 'Today', ['top', 'today']], ['work', 'Work', ['work']], ['fun', 'Fun', ['fun', 'gta']], ['money', 'Money', ['money']], ['tools', 'Tools', ['tools']]];
+function homeTab() { try { return localStorage.getItem('dash.htab') || 'today'; } catch { return 'today'; } }
+function setHomeTab(v) { try { localStorage.setItem('dash.htab', v); } catch { } }
 function brief() {
   const now = Date.now(), out = [], all = shifts(), sh = all.find(e => !e.allDay && (e.end || e.start) > now);
   if (sh && dkey(new Date(sh.start)) === dkey()) out.push(['home', sh.start <= now ? `💼 On shift till ${tm(sh.end)}` : `💼 Work ${tm(sh.start)}${fromPlace().mins ? ` · leave ${tm(leaveAt(sh.start))}` : ''}`]);
@@ -2497,6 +2502,17 @@ function navScroll() {
   bar.classList.toggle('on', !!h && h.getBoundingClientRect().bottom < 8);
 }
 addEventListener('scroll', navScroll, { passive: true });
+// Swipe left or right on home to move between its tabs.
+{
+  let sx = 0, sy = 0, ok = false;
+  addEventListener('touchstart', e => { const t = e.touches[0]; ok = S.tab === 'home' && !!e.target.closest('#hpane') && !e.target.closest('.cd-row, .chip-row, input, textarea, .sheet'); sx = t.clientX; sy = t.clientY; }, { passive: true });
+  addEventListener('touchend', e => {
+    if (!ok) return; ok = false; const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2) return;
+    const btns = $$('.htabs .htab'), i = btns.findIndex(b => b.classList.contains('on')), next = btns[i + (dx < 0 ? 1 : -1)];
+    if (next) { A.homeTab(next); const nb = $('.htabs .htab.on'); if (nb) nb.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+  }, { passive: true });
+}
 function renderTabs() {
   const due = todayTasks().open.length;
   const tab = (k, label, icon, badge = 0) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-a="tab" data-tab="${k}" aria-label="${label}">${icon}<span>${label}</span>${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
@@ -3042,6 +3058,12 @@ const A = {
   tagFilter: el => { S.tagFilter = el.dataset.v; persist(); render(); },
   weeklyReview: () => weeklyReview(),
   customizeHome: () => customizeSheet(),
+  homeTab: el => {
+    if (el.classList.contains('on')) return; hapt(); setHomeTab(el.dataset.v);
+    const bar = $('.htabs'), top = bar ? bar.getBoundingClientRect().top + scrollY - (parseFloat(getComputedStyle(bar).top) || 0) : 0;
+    draw(false, false); if (scrollY > top) scrollTo(0, top);
+    const p = $('#hpane'); if (p && !calm.matches) { p.classList.remove('swap'); void p.offsetWidth; p.classList.add('swap'); }
+  },
   secToggle: el => {
     const L = layout(), id = el.dataset.id; L.collapsed = L.collapsed.includes(id) ? L.collapsed.filter(x => x !== id) : [...L.collapsed, id];
     save(); render();

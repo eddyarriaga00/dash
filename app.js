@@ -1008,7 +1008,14 @@ async function loadFree() {
   const el = $('#free'); if (el) el.outerHTML = freeCard();
 }
 function freeCard() {
-  const head = secHead('🎁 Free games', '<a class="link-btn" href="https://store.epicgames.com/free-games" target="_blank" rel="noopener">Epic ›</a>');
+  const gd = lget('dash.gd', 'free');
+  const head = secHead(gd === 'deals' ? '💸 Game deals' : '🎁 Free games', `<span class="lg-sw">${[['free', 'Free'], ['deals', 'Deals']].map(([k, n]) => `<button class="${gd === k ? 'on' : ''}" data-a="gdMode" data-v="${k}">${n}</button>`).join('')}</span>`);
+  if (gd === 'deals') {
+    if (!DEALS) return `<section class="card" id="free">${head}<div class="cd-row">${'<div class="skel fg-sk"></div>'.repeat(3)}</div></section>`;
+    if (!DEALS.list || !DEALS.list.length) return `<section class="card" id="free">${head}<div class="muted">${DEALS.list ? 'No big deals right now.' : 'Couldn’t load deals.'}</div></section>`;
+    return `<section class="card" id="free">${head}<div class="cd-row">${DEALS.list.map(g => `<a class="fg" href="${esc(g.url)}" target="_blank" rel="noopener">
+    <img src="${esc(g.img)}" alt="" loading="lazy"><b>${esc(g.t)}</b><small><em>-${g.off}%</em>$${g.sale.toFixed(2)} <s>$${g.was.toFixed(2)}</s> · ${g.where}${g.mc ? ` · ${g.mc} MC` : ''}</small></a>`).join('')}</div></section>`;
+  }
   if (!FREE) return `<section class="card" id="free">${head}<div class="cd-row">${'<div class="skel fg-sk"></div>'.repeat(3)}</div></section>`;
   if (!FREE.list || !FREE.list.length) return `<section class="card" id="free">${head}<div class="muted">${FREE.list ? 'No free games right now.' : 'Couldn’t load free games.'}</div></section>`;
   const ends = e => { const t = Date.parse(String(e).replace(' ', 'T')); if (!t) return 'Free for now'; const d = Math.ceil((t - Date.now()) / 864e5); return d <= 0 ? 'Ends today' : d === 1 ? 'Ends tomorrow' : `${d} days left`; };
@@ -1061,6 +1068,92 @@ function theatersSheet() {
     <label class="label">Theater name</label><input class="input" id="th-name" placeholder="e.g. AMC Classic">
     <label class="label">Showtimes link (optional)</label><input class="input" id="th-url" type="url" inputmode="url" placeholder="https://">
     <button class="btn" style="width:100%;margin-top:12px" data-a="theaterAdd">Add theater</button>`, { onClose: () => render() });
+}
+
+
+/* ---------- 📡 Streaming: what's new, coming and leaving on your services (Galaxy Movies, no key) ---------- */
+const SVCS = { netflix: 'Netflix', 'amazon-prime-video': 'Prime Video', hulu: 'Hulu', 'disney-plus': 'Disney+', max: 'HBO Max', 'apple-tv': 'Apple TV', peacock: 'Peacock', 'paramount-plus': 'Paramount+', crunchyroll: 'Crunchyroll', tubi: 'Tubi', starz: 'Starz', 'amc-plus': 'AMC+', 'mgm-plus': 'MGM+', 'pluto-tv': 'Pluto TV', 'roku-channel': 'Roku Channel', 'discovery-plus': 'Discovery+', shudder: 'Shudder', criterion: 'Criterion' };
+const lget = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
+const lset = (k, v) => { try { localStorage.setItem(k, v); } catch { } };
+const mySvcs = () => (S.streams && S.streams.length ? S.streams : ['netflix']).filter(k => SVCS[k]);
+let STR = {};
+async function loadStream(force) {
+  if (layout().hidden.includes('stream')) return;
+  const p = mySvcs().includes(lget('dash.svc', '')) ? lget('dash.svc', '') : mySvcs()[0];
+  if (!force && STR[p] && Date.now() - STR[p].at < 60 * 6e4) return;
+  const v = await cached('svc.' + p, 6 * 36e5, async () => {
+    const j = await (await fetch('https://www.galaxymovies.app/api/streaming-changes?provider=' + p)).json();
+    if (!j.coming) throw new Error('bad');
+    const pick = x => ({ t: x.title, k: x.tmdbType, y: x.year, d: x.date, s: x.season, p: x.popularity || 0 });
+    return { coming: j.coming.map(pick), added: j.added.map(pick), leaving: j.leavingSoon.map(pick), link: j.attribution?.url || 'https://www.galaxymovies.app' };
+  });
+  STR[p] = { at: Date.now(), v };
+  const el = $('#stream'); if (el) el.outerHTML = streamCard();
+}
+function streamCard() {
+  const svcs = mySvcs(), p = svcs.includes(lget('dash.svc', '')) ? lget('dash.svc', '') : svcs[0], mode = lget('dash.svm', 'added'), d = STR[p]?.v, today = dkey();
+  const head = secHead('📡 Streaming', `<span class="lg-sw">${[['added', 'New'], ['coming', 'Soon'], ['leaving', 'Leaving']].map(([k, n]) => `<button class="${mode === k ? 'on' : ''}" data-a="svMode" data-v="${k}">${n}</button>`).join('')}</span>`);
+  const chips = `<div class="chip-row" style="margin-bottom:6px">${svcs.map(k => `<button class="habit-chip ${k === p ? 'on' : ''}" data-a="svPick" data-v="${k}">${SVCS[k]}</button>`).join('')}<button class="habit-chip" data-a="svEdit">✎ Services</button></div>`;
+  if (!STR[p]) return `<section class="card" id="stream">${head}${chips}${'<div class="skel" style="height:40px;margin:4px 0"></div>'.repeat(4)}</section>`;
+  if (!d) return `<section class="card" id="stream">${head}${chips}<div class="muted">Couldn’t load ${SVCS[p]} right now.</div></section>`;
+  const kind = x => x.k === 'tv' ? (x.s ? `Season ${x.s}` : 'Series') : 'Movie';
+  const when = t => { const n = dayDiff(new Date(), parseKey(t)); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n > 1 && n < 7 ? parseKey(t).toLocaleDateString(undefined, { weekday: 'long' }) : parseKey(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+  let list, sub;
+  if (mode === 'coming') { list = d.coming.filter(x => x.d >= today).slice(0, 6); sub = x => `${kind(x)} · ${when(x.d)}`; }
+  else if (mode === 'leaving') { list = d.leaving.filter(x => x.d >= today && dayDiff(new Date(), parseKey(x.d)) <= 21).sort((a, b) => b.p - a.p).slice(0, 6).sort((a, b) => a.d < b.d ? -1 : 1); sub = x => `${kind(x)} · leaves ${when(x.d)}`; }
+  else { list = [...d.added].sort((a, b) => b.p - a.p).slice(0, 6); sub = x => `${kind(x)}${x.y ? ' · ' + x.y : ''}`; }
+  const url = x => 'https://www.google.com/search?q=' + encodeURIComponent(`${x.t} ${SVCS[p]}`);
+  return `<section class="card" id="stream">${head}${chips}
+    ${list.length ? list.map(x => `<a class="mvr" href="${esc(url(x))}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><span class="mv-t"><b>${esc(x.t)}</b><small>${sub(x)}</small></span>${mode === 'leaving' && dayDiff(new Date(), parseKey(x.d)) <= 3 ? '<span class="rel-d hot">Soon</span>' : ''}</a>`).join('') : `<div class="muted">${mode === 'coming' ? 'Nothing announced yet.' : mode === 'leaving' ? 'Nothing popular leaving in the next 3 weeks.' : 'Nothing new this week.'}</div>`}
+    <a class="sv-src" href="${esc(d.link)}" target="_blank" rel="noopener">Powered by Galaxy Movies</a></section>`;
+}
+function svcSheet() {
+  const on = new Set(mySvcs());
+  openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">Your services</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    <p class="muted" style="font-size:13px;margin:0 0 10px">Pick the services you have. The streaming card shows what’s new, coming and leaving on each.</p>
+    <div class="chip-row" style="flex-wrap:wrap">${Object.entries(SVCS).map(([k, n]) => `<button class="habit-chip ${on.has(k) ? 'on' : ''}" data-a="svToggle" data-v="${k}">${on.has(k) ? '✓ ' : ''}${n}</button>`).join('')}</div>`, { onClose: () => { render(); loadStream(); } });
+}
+
+/* ---------- 💸 Game deals: Steam and Epic sales on well-reviewed games (CheapShark, no key) ---------- */
+let DEALS = null;
+async function loadDeals() {
+  if (layout().hidden.includes('free') || lget('dash.gd', 'free') !== 'deals') return;
+  if (DEALS && Date.now() - DEALS.at < 30 * 6e4) return;
+  const v = await cached('deals', 2 * 36e5, async () => {
+    const j = await (await fetch('https://www.cheapshark.com/api/1.0/deals?storeID=1,25&onSale=1&metacritic=75&upperPrice=40&sortBy=Deal%20Rating&pageSize=14')).json();
+    if (!Array.isArray(j)) throw new Error('bad');
+    const seen = new Set();
+    return j.filter(g => !seen.has(g.gameID) && seen.add(g.gameID)).slice(0, 12).map(g => ({ t: g.title, img: g.steamAppID ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.steamAppID}/header.jpg` : g.thumb,
+      sale: +g.salePrice, was: +g.normalPrice, off: Math.round(+g.savings), mc: +g.metacriticScore, where: g.storeID === '25' ? 'Epic' : 'Steam', url: 'https://www.cheapshark.com/redirect?dealID=' + encodeURIComponent(g.dealID) }));
+  });
+  DEALS = { at: Date.now(), list: v };
+  const el = $('#free'); if (el) el.outerHTML = freeCard();
+}
+
+/* ---------- ⭐ Trending on GitHub: the fastest-rising new repos (GitHub search, no key) ---------- */
+let GH = {};
+async function loadGH(force) {
+  if (layout().hidden.includes('gh')) return;
+  const span = lget('dash.ghs', 'week');
+  if (!force && GH[span] && Date.now() - GH[span].at < 60 * 6e4) return;
+  const since = dkey(addDays(new Date(), span === 'week' ? -7 : -30));
+  const v = await cached('gh.' + span, 3 * 36e5, async () => {
+    const j = await (await fetch(`https://api.github.com/search/repositories?q=created:>${since}&sort=stars&order=desc&per_page=8`, { headers: { Accept: 'application/vnd.github+json' } })).json();
+    if (!Array.isArray(j.items)) throw new Error('bad');
+    return j.items.map(r => ({ n: r.full_name, d: r.description || '', st: r.stargazers_count, lang: r.language || '', url: r.html_url }));
+  });
+  GH[span] = { at: Date.now(), v };
+  const el = $('#gh'); if (el) el.outerHTML = ghCard();
+}
+function ghCard() {
+  const span = lget('dash.ghs', 'week'), g = GH[span];
+  const head = secHead('⭐ Trending on GitHub', `<span class="lg-sw">${[['week', 'Week'], ['month', 'Month']].map(([k, n]) => `<button class="${span === k ? 'on' : ''}" data-a="ghSpan" data-v="${k}">${n}</button>`).join('')}</span>`);
+  const k = n => n >= 1000 ? (n / 1000).toFixed(n >= 1e4 ? 0 : 1) + 'k' : n;
+  return `<section class="card" id="gh">${head}
+    <p class="muted" style="font-size:12.5px;margin:-4px 0 6px">New repos from the last ${span}, ranked by stars.</p>
+    ${!g ? '<div class="skel" style="height:44px;margin:4px 0"></div>'.repeat(4) : !g.v ? '<div class="muted">Couldn’t reach GitHub. Pull down to try again.</div>'
+    : g.v.slice(0, 6).map(r => `<a class="mvr" href="${esc(r.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><span class="mv-t"><b>${esc(r.n)}</b><small>${esc([r.lang, r.d].filter(Boolean).join(' · '))}</small></span><span class="rel-d">★ ${k(r.st)}</span></a>`).join('')}
+  </section>`;
 }
 
 /* ---------- 📺 Next episodes for the shows you watch (TVmaze, no key) ---------- */
@@ -1842,7 +1935,7 @@ function stocksCard() {
         <div class="px"><b>${x.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><span class="chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${ch.toFixed(2)}%</span></div></div>`; }).join('')}</div>`}
   </section>`;
 }
-const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
+const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadDeals(); loadMovies(); loadTV(); loadStream(); loadGH(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
 
 /* =========================================================
    FOCUS TIMER
@@ -1898,7 +1991,7 @@ let sw = null, swipeEndedAt = 0;
 let ptr = null;
 async function refreshAll() {
   PF.ts = 0; ANI.day = ''; CAL.ts = 0;
-  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadTV(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
+  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadTV(true), loadStream(true), loadGH(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
   softRender();
 }
 document.addEventListener('touchstart', e => {
@@ -2010,6 +2103,8 @@ function viewHome() {
     free: () => freeCard(),
     movies: () => moviesCard(),
     tv: () => tvCard(),
+    stream: () => streamCard(),
+    gh: () => ghCard(),
     today: () => `<section class="card">
     <div class="today ${ringsDrawn ? '' : 'draw'}">
       <div class="ring-wrap">${rings([tt.total ? tt.done.length / tt.total : 0, dueH.length ? nDone / dueH.length : 0, sessions / FOCUS_GOAL])}</div>
@@ -2157,10 +2252,10 @@ function searchResults(q) {
 }
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
-const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
+const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', free: '🎁 Free games & deals', stream: '📡 Streaming', gh: '⭐ Trending on GitHub', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
   moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
 const SECTIONS = [['top', '', ['routine', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
-  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'movies', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'tools', 'countdowns']], ['gta', 'GTA 6', ['gta']]];
+  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'movies', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'tools', 'countdowns', 'gh']], ['gta', 'GTA 6', ['gta']]];
 // Pay, spending, bills and stocks live in the Money tab, so home shows a one-card summary by default.
 const LAYOUT_DEFAULT = () => ({ v: 2, sections: [], hidden: ['pay', 'spend', 'bills', 'stocks'], collapsed: [] });
 function layout() { if (!S.layout || S.layout.v !== 2) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); } return S.layout; }
@@ -3092,6 +3187,17 @@ const A = {
   },
   theaterDel: el => { S.theaters = (S.theaters || []).filter((_, i) => i !== +el.dataset.i); save(); hapt(); theatersSheet(); },
   tvAdd: () => { hapt(); tvSearchSheet(); },
+  svMode: el => { if (el.classList.contains('on')) return; lset('dash.svm', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); },
+  svPick: el => { if (el.classList.contains('on')) return; lset('dash.svc', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); loadStream(); },
+  svEdit: () => { hapt(); svcSheet(); },
+  svToggle: el => {
+    const k = el.dataset.v, cur = mySvcs(), on = cur.includes(k);
+    if (on && cur.length === 1) return toast('Keep at least one service');
+    S.streams = on ? cur.filter(x => x !== k) : [...cur, k]; save(); hapt();
+    el.classList.toggle('on', !on); el.textContent = (!on ? '✓ ' : '') + SVCS[k];
+  },
+  gdMode: el => { if (el.classList.contains('on')) return; lset('dash.gd', el.dataset.v); hapt(); const c = $('#free'); if (c) c.outerHTML = freeCard(); loadDeals(); },
+  ghSpan: el => { if (el.classList.contains('on')) return; lset('dash.ghs', el.dataset.v); hapt(); const c = $('#gh'); if (c) c.outerHTML = ghCard(); loadGH(); },
   tvPick: el => {
     const id = +el.dataset.id; if ((S.shows || []).some(x => x.id === id)) return;
     S.shows = [...(S.shows || []), { id, name: el.dataset.n }]; save(); hapt(); toast(`📺 Added ${el.dataset.n}`);

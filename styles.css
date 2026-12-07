@@ -1084,4 +1084,4 @@ body::before { display: none; }                                   /* flat backgr
 /* ---------- v43: streaming, game deals, trending repos ---------- */
 .sv-src { display: block; margin-top: 8px; font-size: 11.5px; color: var(--muted); text-decoration: none; text-align: right; }
 #stream .mvr, #gh .mvr { padding: 8px 0; }
-#free .lg-sw, #stream .lg-sw, #gh .lg-sw { flex: none; }
+#stream .lg-sw, #gh .lg-sw { flex: none; }

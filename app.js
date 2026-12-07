@@ -1008,14 +1008,7 @@ async function loadFree() {
   const el = $('#free'); if (el) el.outerHTML = freeCard();
 }
 function freeCard() {
-  const gd = lget('dash.gd', 'free');
-  const head = secHead(gd === 'deals' ? '💸 Game deals' : '🎁 Free games', `<span class="lg-sw">${[['free', 'Free'], ['deals', 'Deals']].map(([k, n]) => `<button class="${gd === k ? 'on' : ''}" data-a="gdMode" data-v="${k}">${n}</button>`).join('')}</span>`);
-  if (gd === 'deals') {
-    if (!DEALS) return `<section class="card" id="free">${head}<div class="cd-row">${'<div class="skel fg-sk"></div>'.repeat(3)}</div></section>`;
-    if (!DEALS.list || !DEALS.list.length) return `<section class="card" id="free">${head}<div class="muted">${DEALS.list ? 'No big deals right now.' : 'Couldn’t load deals.'}</div></section>`;
-    return `<section class="card" id="free">${head}<div class="cd-row">${DEALS.list.map(g => `<a class="fg" href="${esc(g.url)}" target="_blank" rel="noopener">
-    <img src="${esc(g.img)}" alt="" loading="lazy"><b>${esc(g.t)}</b><small><em>-${g.off}%</em>$${g.sale.toFixed(2)} <s>$${g.was.toFixed(2)}</s> · ${g.where}${g.mc ? ` · ${g.mc} MC` : ''}</small></a>`).join('')}</div></section>`;
-  }
+  const head = secHead('🎁 Free games', '<a class="link-btn" href="https://store.epicgames.com/free-games" target="_blank" rel="noopener">Epic ›</a>');
   if (!FREE) return `<section class="card" id="free">${head}<div class="cd-row">${'<div class="skel fg-sk"></div>'.repeat(3)}</div></section>`;
   if (!FREE.list || !FREE.list.length) return `<section class="card" id="free">${head}<div class="muted">${FREE.list ? 'No free games right now.' : 'Couldn’t load free games.'}</div></section>`;
   const ends = e => { const t = Date.parse(String(e).replace(' ', 'T')); if (!t) return 'Free for now'; const d = Math.ceil((t - Date.now()) / 864e5); return d <= 0 ? 'Ends today' : d === 1 ? 'Ends tomorrow' : `${d} days left`; };
@@ -1112,22 +1105,6 @@ function svcSheet() {
   openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">Your services</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
     <p class="muted" style="font-size:13px;margin:0 0 10px">Pick the services you have. The streaming card shows what’s new, coming and leaving on each.</p>
     <div class="chip-row" style="flex-wrap:wrap">${Object.entries(SVCS).map(([k, n]) => `<button class="habit-chip ${on.has(k) ? 'on' : ''}" data-a="svToggle" data-v="${k}">${on.has(k) ? '✓ ' : ''}${n}</button>`).join('')}</div>`, { onClose: () => { render(); loadStream(); } });
-}
-
-/* ---------- 💸 Game deals: Steam and Epic sales on well-reviewed games (CheapShark, no key) ---------- */
-let DEALS = null;
-async function loadDeals() {
-  if (layout().hidden.includes('free') || lget('dash.gd', 'free') !== 'deals') return;
-  if (DEALS && Date.now() - DEALS.at < 30 * 6e4) return;
-  const v = await cached('deals', 2 * 36e5, async () => {
-    const j = await (await fetch('https://www.cheapshark.com/api/1.0/deals?storeID=1,25&onSale=1&metacritic=75&upperPrice=40&sortBy=Deal%20Rating&pageSize=14')).json();
-    if (!Array.isArray(j)) throw new Error('bad');
-    const seen = new Set();
-    return j.filter(g => !seen.has(g.gameID) && seen.add(g.gameID)).slice(0, 12).map(g => ({ t: g.title, img: g.steamAppID ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.steamAppID}/header.jpg` : g.thumb,
-      sale: +g.salePrice, was: +g.normalPrice, off: Math.round(+g.savings), mc: +g.metacriticScore, where: g.storeID === '25' ? 'Epic' : 'Steam', url: 'https://www.cheapshark.com/redirect?dealID=' + encodeURIComponent(g.dealID) }));
-  });
-  DEALS = { at: Date.now(), list: v };
-  const el = $('#free'); if (el) el.outerHTML = freeCard();
 }
 
 /* ---------- ⭐ Trending on GitHub: the fastest-rising new repos (GitHub search, no key) ---------- */
@@ -1935,7 +1912,7 @@ function stocksCard() {
         <div class="px"><b>${x.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><span class="chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${ch.toFixed(2)}%</span></div></div>`; }).join('')}</div>`}
   </section>`;
 }
-const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadDeals(); loadMovies(); loadTV(); loadStream(); loadGH(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
+const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); loadStream(); loadGH(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
 
 /* =========================================================
    FOCUS TIMER
@@ -2252,7 +2229,7 @@ function searchResults(q) {
 }
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
-const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', free: '🎁 Free games & deals', stream: '📡 Streaming', gh: '⭐ Trending on GitHub', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
+const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', gh: '⭐ Trending on GitHub', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
   moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
 const SECTIONS = [['top', '', ['routine', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
   ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'movies', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'tools', 'countdowns', 'gh']], ['gta', 'GTA 6', ['gta']]];
@@ -3196,7 +3173,6 @@ const A = {
     S.streams = on ? cur.filter(x => x !== k) : [...cur, k]; save(); hapt();
     el.classList.toggle('on', !on); el.textContent = (!on ? '✓ ' : '') + SVCS[k];
   },
-  gdMode: el => { if (el.classList.contains('on')) return; lset('dash.gd', el.dataset.v); hapt(); const c = $('#free'); if (c) c.outerHTML = freeCard(); loadDeals(); },
   ghSpan: el => { if (el.classList.contains('on')) return; lset('dash.ghs', el.dataset.v); hapt(); const c = $('#gh'); if (c) c.outerHTML = ghCard(); loadGH(); },
   tvPick: el => {
     const id = +el.dataset.id; if ((S.shows || []).some(x => x.id === id)) return;

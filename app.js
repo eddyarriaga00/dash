@@ -1196,6 +1196,42 @@ function ufcCard() {
   </section>`;
 }
 
+/* ---------- 🎞️ New trailers (Rotten Tomatoes Trailers on YouTube, read through rss2json; no key) ---------- */
+let TRL = null;
+async function loadTrailers(force) {
+  if (layout().hidden.includes('trailers')) return;
+  if (!force && TRL && Date.now() - TRL.at < 30 * 6e4) return;
+  const v = await cached('trailers', force ? 0 : 2 * 36e5, async () => {
+    const j = await (await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent('https://www.youtube.com/feeds/videos.xml?user=movieclipstrailers'))).json();
+    if (j.status !== 'ok') throw new Error('bad');
+    const txt = t => String(t || '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, '’').replace(/&quot;/g, '"');
+    const all = (j.items || []).filter(i => /^https:\/\/www\.youtube\.com\/watch\?v=/.test(i.link || '')).map(i => ({ t: txt(i.title), url: i.link, img: i.thumbnail, at: Date.parse(String(i.pubDate).replace(' ', 'T') + 'Z') }));
+    const tr = all.filter(x => /trailer|teaser/i.test(x.t) && !/this week/i.test(x.t));
+    return (tr.length >= 3 ? tr : all).slice(0, 10);
+  });
+  TRL = { at: Date.now(), list: v };
+  const el = $('#trailers'); if (el) el.outerHTML = trailersCard();
+}
+function trailersCard() {
+  const head = secHead('🎞️ New trailers', '<a class="link-btn" href="https://www.youtube.com/@RottenTomatoesTRAILERS/videos" target="_blank" rel="noopener">More ›</a>');
+  if (!TRL) return `<section class="card" id="trailers">${head}<div class="cd-row">${'<div class="skel fg-sk"></div>'.repeat(3)}</div></section>`;
+  if (!TRL.list || !TRL.list.length) return `<section class="card" id="trailers">${head}<div class="muted">Couldn’t load trailers right now.</div></section>`;
+  const age = t => { const h = Math.max(1, Math.round((Date.now() - t) / 36e5)); return h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`; };
+  const kind = t => /teaser/i.test(t) ? 'Teaser' : /trailer/i.test(t) ? 'Trailer' : 'Clip';
+  const name = t => t.replace(/\s*\(\d{4}\)?\s*$/, '').replace(/\s*(official\s+)?(teaser\s+)?(trailer|teaser)(\s*#?\d+)?\s*$/i, '').trim() || t;
+  return `<section class="card" id="trailers">${head}<div class="cd-row">${TRL.list.map(x => `<a class="fg" href="${esc(x.url)}" target="_blank" rel="noopener">
+    <span class="trl-img"><img src="${esc(x.img)}" alt="" loading="lazy"><i>▶</i></span><b>${esc(name(x.t))}</b><small><em>${kind(x.t)}</em>${age(x.at)}</small></a>`).join('')}</div></section>`;
+}
+function gamesSheet() {
+  const games = S.games || [];
+  openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">Your games</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    <p class="muted" style="font-size:13px;margin:0 0 10px">Add any game to get its news, patches and updates on the Game news card. GTA 6 is always there.</p>
+    ${games.map((x, i) => `<div class="mvr"><span class="mv-t"><b>${esc(x)}</b></span><button class="mv-go" data-a="gameDel" data-i="${i}">Remove</button></div>`).join('')}
+    <label class="label">Game name</label><input class="input" id="gm-name" placeholder="e.g. The Sims 4" autocomplete="off">
+    <div class="chip-row" style="margin-top:8px;flex-wrap:wrap">${['Fortnite', 'The Sims 4', 'NBA 2K27', 'Call of Duty', 'Minecraft', 'Roblox'].filter(x => !games.includes(x)).map(x => `<button class="habit-chip" data-a="gameAdd" data-v="${x}">+ ${x}</button>`).join('')}</div>
+    <button class="btn" style="width:100%;margin-top:12px" data-a="gameAdd">Add game</button>`, { onClose: () => { render(); loadGTA(); } });
+}
+
 /* ---------- 📺 Next episodes for the shows you watch (TVmaze, no key) ---------- */
 let TV = {};
 async function loadTV(force) {
@@ -1319,28 +1355,41 @@ function fnAllSheet() {
 }
 /* ---------- GTA 6: the latest news, patches and Rockstar posts ---------- */
 let GTA = { ts: 0, items: null, err: false };
-try { const c = JSON.parse(localStorage.getItem('dash.gta')); if (c && Array.isArray(c.items)) GTA = { ts: c.ts || 0, items: c.items, err: false }; } catch {}
+// '' is GTA 6 (always there); any other value is a game you added (S.games).
+const curGame = () => { let g = ''; try { g = localStorage.getItem('dash.gm') || ''; } catch { } return (S.games || []).includes(g) ? g : ''; };
+const gameKey = g => g ? 'dash.gn.' + g.toLowerCase().replace(/[^a-z0-9]+/g, '-') : 'dash.gta';
+const gameSaved = g => { try { const c = JSON.parse(localStorage.getItem(gameKey(g))); if (c && Array.isArray(c.items)) return { ts: c.ts || 0, items: c.items, err: false, g }; } catch { } return { ts: 0, items: null, err: false, g }; };
+const gameFeeds = g => g ? [[`"${g}" when:7d`, false], [`"${g}" (update OR patch OR "patch notes" OR hotfix OR DLC OR season OR expansion) when:21d`, true]] : GTA_FEEDS;
+try { GTA = gameSaved(curGame()); } catch { }
 const GTA_FEEDS = [['"GTA 6" OR "GTA VI" OR "Grand Theft Auto VI" when:3d', false], ['"GTA 6" (update OR patch OR "patch notes" OR hotfix OR DLC OR "GTA Online" OR Rockstar) when:14d', true]];
 const GTA_UPD = /\b(updates?|patch(es|ed)?|patch notes|hotfix(es)?|dlc|expansion|gta online|newswire|maintenance|servers?|bug ?fix(es)?|nerf(s|ed)?|buff(s|ed)?)\b/i;
 async function loadGTA(force) {
+  const g = curGame(); if (GTA.g !== g) GTA = gameSaved(g);
   if (layout().hidden.includes('gta') || (!force && Date.now() - GTA.ts < 20 * 6e4)) return;
   const had = GTA.ts; GTA.ts = Date.now();
   const txt = t => String(t || '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, '’').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
-  const got = await Promise.allSettled(GTA_FEEDS.map(async ([q]) => {
+  const got = await Promise.allSettled(gameFeeds(g).map(async ([q, upd]) => {
     const rss = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`;
-    const j = await (await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(rss))).json();
-    if (j.status !== 'ok') throw new Error('feed'); return j.items || [];
+    const read = async u => { const j = await (await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(u))).json(); if (j.status !== 'ok') throw new Error('feed'); return j.items || []; };
+    try { return await read(rss); } catch {
+      // Google News sometimes turns the reader away, so fall back to Bing News. Its links wrap the real one, and it has no "- Source" ending.
+      const bing = await read(`https://www.bing.com/news/search?q=${encodeURIComponent(`"${g || 'GTA 6'}"${upd ? ' update' : ''}`)}&format=rss&qft=${encodeURIComponent('sortbydate="1"')}`);
+      return bing.map(it => { let link = it.link || ''; try { link = new URL(link).searchParams.get('url') || link; } catch { } let src = ''; try { src = new URL(link).hostname.replace(/^www\./, ''); } catch { } return { ...it, link, title: src ? `${it.title} - ${src}` : it.title }; });
+    }
   }));
+  // Only keep stories that actually name the game (search results can drift).
+  const word = g ? g.split(/\s+/).filter(w => !/^(the|of|a|an|and)$/i.test(w)).sort((a, b) => b.length - a.length)[0] || g : '', about = t => g ? t.toLowerCase().includes(word.toLowerCase()) : /gta|grand theft auto|rockstar/i.test(t);
+  if (curGame() !== g) return; // switched games while this was loading
   const seen = new Set(), items = [];
   got.forEach((r, fi) => r.status === 'fulfilled' && r.value.forEach(it => {
     const full = txt(it.title), cut = full.lastIndexOf(' - '), title = cut > 20 ? full.slice(0, cut) : full, src = cut > 20 ? full.slice(cut + 3) : '';
     const at = Date.parse(String(it.pubDate || '').replace(' ', 'T') + 'Z'), key = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 60);
-    if (!title || !/^https:\/\//.test(it.link || '') || !at || seen.has(key)) return; seen.add(key);
+    if (!title || !/^https:\/\//.test(it.link || '') || !at || !about(title) || seen.has(key)) return; seen.add(key);
     items.push({ title, src, at, link: it.link, upd: GTA_UPD.test(title) });
   }));
   if (items.length) {
     GTA.items = items.sort((a, b) => b.at - a.at).slice(0, 20); GTA.err = false;
-    try { localStorage.setItem('dash.gta', JSON.stringify({ ts: GTA.ts, items: GTA.items })); } catch {}
+    try { localStorage.setItem(gameKey(g), JSON.stringify({ ts: GTA.ts, items: GTA.items })); } catch {}
   } else { GTA.err = true; GTA.ts = GTA.items ? had : 0; }
   const el = $('#gta'); if (el) el.outerHTML = gtaCard();
 }
@@ -1348,10 +1397,13 @@ function gtaCard() {
   const now = Date.now(), all = GTA.items || [], list = GTA.only ? all.filter(x => x.upd) : all, open = GTA.more ? list : list.slice(0, 6);
   const age = t => { const m = Math.max(0, (now - t) / 6e4); return m < 60 ? `${Math.max(1, Math.round(m))}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
   const fresh = list.filter(x => now - x.at < 864e5).length, tab = (on, label, v) => `<button class="gta-tab ${on ? 'on' : ''}" data-a="gtaOnly" data-v="${v}">${label}</button>`;
-  return `<section class="card" id="gta">${secHead('🎮 GTA 6 updates', `<span style="display:flex;gap:14px"><button class="link-btn" data-a="gtaRefresh">Refresh</button><a class="link-btn" href="https://www.rockstargames.com/newswire" target="_blank" rel="noopener">Newswire</a></span>`)}
-    ${!GTA.items ? (GTA.err ? '<div class="muted">Couldn’t load GTA 6 news right now. Tap Refresh to try again.</div>' : '<div class="gta-list">' + '<div class="skel" style="height:44px;margin:8px 0"></div>'.repeat(4) + '</div>')
+  const g = curGame(), name = g || 'GTA 6', games = S.games || [];
+  const chips = `<div class="chip-row" style="margin-bottom:8px">${['', ...games].map(x => `<button class="habit-chip ${x === g ? 'on' : ''}" data-a="gamePick" data-v="${esc(x)}">${esc(x || 'GTA 6')}</button>`).join('')}<button class="habit-chip" data-a="gameEdit">${games.length ? '✎ Games' : '+ Game'}</button></div>`;
+  return `<section class="card" id="gta">${secHead('🎮 Game news', `<span style="display:flex;gap:14px"><button class="link-btn" data-a="gtaRefresh">Refresh</button>${g ? '' : '<a class="link-btn" href="https://www.rockstargames.com/newswire" target="_blank" rel="noopener">Newswire</a>'}</span>`)}
+    ${chips}
+    ${!GTA.items ? (GTA.err ? `<div class="muted">Couldn’t load ${esc(name)} news right now. Tap Refresh to try again.</div>` : '<div class="gta-list">' + '<div class="skel" style="height:44px;margin:8px 0"></div>'.repeat(4) + '</div>')
       : `<div class="gta-tabs">${tab(!GTA.only, 'Everything', '')}${tab(GTA.only, 'Patches & updates', '1')}</div>
-      <div class="gta-sum">${!list.length ? 'No patch or update news in the last two weeks' : fresh ? `<b>${fresh} new</b> in the last 24 hours` : 'Nothing new in the last 24 hours'}${GTA.err ? ' · showing saved news' : ''}</div>
+      <div class="gta-sum">${!list.length ? 'No patch or update news lately' : fresh ? `<b>${fresh} new</b> in the last 24 hours` : 'Nothing new in the last 24 hours'}${GTA.err ? ' · showing saved news' : ''}</div>
       <div class="gta-list">${open.map(x => `<a class="gta-row ${now - x.at < 864e5 ? 'new' : ''}" href="${esc(x.link)}" target="_blank" rel="noopener"><span class="gta-t"><b>${esc(x.title)}</b><small>${x.upd ? '<em>Update</em>' : ''}${esc(x.src)}${x.src ? ' · ' : ''}${age(x.at)}</small></span><i></i></a>`).join('')}</div>
       ${list.length > 6 ? `<button class="link-btn more" data-a="gtaMore">${GTA.more ? 'Show fewer' : `${list.length - 6} more ›`}</button>` : ''}`}
   </section>`;
@@ -1975,7 +2027,7 @@ function stocksCard() {
         <div class="px"><b>${x.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><span class="chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${ch.toFixed(2)}%</span></div></div>`; }).join('')}</div>`}
   </section>`;
 }
-const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); loadStream(); loadApple(); loadAlerts(); loadUFC(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
+const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); loadStream(); loadTrailers(); loadApple(); loadAlerts(); loadUFC(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
 
 /* =========================================================
    FOCUS TIMER
@@ -2031,7 +2083,7 @@ let sw = null, swipeEndedAt = 0;
 let ptr = null;
 async function refreshAll() {
   PF.ts = 0; ANI.day = ''; CAL.ts = 0;
-  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadTV(true), loadStream(true), loadApple(true), loadAlerts(true), loadUFC(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
+  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadTV(true), loadStream(true), loadTrailers(true), loadApple(true), loadAlerts(true), loadUFC(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
   softRender();
 }
 document.addEventListener('touchstart', e => {
@@ -2144,6 +2196,7 @@ function viewHome() {
     movies: () => moviesCard(),
     tv: () => tvCard(),
     stream: () => streamCard(),
+    trailers: () => trailersCard(),
     apple: () => appleCard(),
     wxalert: () => alertCard(),
     ufc: () => ufcCard(),
@@ -2294,10 +2347,10 @@ function searchResults(q) {
 }
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
-const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', apple: '🍎 Apple software', wxalert: '⚠️ Severe weather alerts', ufc: '🥊 UFC', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
+const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 Game news', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', trailers: '🎞️ New trailers', apple: '🍎 Apple software', wxalert: '⚠️ Severe weather alerts', ufc: '🥊 UFC', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
   moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
 const SECTIONS = [['top', '', ['routine', 'wxalert', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
-  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'tools', 'countdowns']], ['gta', 'GTA 6', ['gta']]];
+  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'trailers', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'tools', 'countdowns']], ['gta', 'Game news', ['gta']]];
 // Pay, spending, bills and stocks live in the Money tab, so home shows a one-card summary by default.
 const LAYOUT_DEFAULT = () => ({ v: 2, sections: [], hidden: ['pay', 'spend', 'bills', 'stocks'], collapsed: [] });
 function layout() { if (!S.layout || S.layout.v !== 2) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); } return S.layout; }
@@ -3219,7 +3272,7 @@ const A = {
   editCountdown: el => countdownSheet(byId('countdowns', el.dataset.id)),
   sleepSheet: () => sleepSheet(),
   sleepGoal: el => { S.sleep = { ...sleepCfg(), goal: +el.dataset.v }; save(); hapt(); document.querySelectorAll('#sl-goal .chip').forEach(b => b.classList.toggle('on', b === el)); },
-  gtaRefresh: async () => { hapt(); await loadGTA(true); toast(GTA.err ? 'Couldn’t reach the news feed' : 'GTA 6 news updated'); },
+  gtaRefresh: async () => { hapt(); await loadGTA(true); toast(GTA.err ? 'Couldn’t reach the news feed' : `${curGame() || 'GTA 6'} news updated`); },
   league: el => { if (el.classList.contains('on')) return; try { localStorage.setItem('dash.lg', el.dataset.v); } catch { } hapt(); loadNBA(true); const c = $('#nba'); if (c) c.outerHTML = nbaCard(); },
   theaters: () => { hapt(); theatersSheet(); },
   theaterAdd: () => {
@@ -3232,6 +3285,18 @@ const A = {
   svMode: el => { if (el.classList.contains('on')) return; lset('dash.svm', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); },
   svPick: el => { if (el.classList.contains('on')) return; lset('dash.svc', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); loadStream(); },
   svEdit: () => { hapt(); svcSheet(); },
+  gamePick: el => {
+    if (el.classList.contains('on')) return; try { localStorage.setItem('dash.gm', el.dataset.v); } catch { } hapt();
+    GTA = gameSaved(curGame()); const c = $('#gta'); if (c) c.outerHTML = gtaCard(); loadGTA();
+  },
+  gameEdit: () => { hapt(); gamesSheet(); },
+  gameAdd: el => {
+    const name = (el.dataset.v || $('#gm-name').value).trim().replace(/["\\]/g, '').slice(0, 40); if (!name) return toast('Type a game name');
+    if (/^(gta ?6|gta ?vi|grand theft auto (6|vi))$/i.test(name)) return toast('GTA 6 is already there');
+    if ((S.games || []).some(x => x.toLowerCase() === name.toLowerCase())) return toast('Already added');
+    S.games = [...(S.games || []), name].slice(0, 8); save(); hapt(); try { localStorage.setItem('dash.gm', name); } catch { } GTA = gameSaved(name); gamesSheet();
+  },
+  gameDel: el => { const x = (S.games || [])[+el.dataset.i]; S.games = (S.games || []).filter((_, i) => i !== +el.dataset.i); save(); try { localStorage.removeItem(gameKey(x)); } catch { } GTA = gameSaved(curGame()); hapt(); gamesSheet(); },
   wxAlert: el => {
     const x = WXA.list[+el.dataset.i]; if (!x) return; hapt();
     const para = t => esc(t).replace(/\n\n+/g, '</p><p style="margin:10px 0 0;font-size:14px">').replace(/\n/g, ' ');

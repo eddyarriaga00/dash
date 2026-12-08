@@ -1100,3 +1100,8 @@ body::before { display: none; }                                   /* flat backgr
 .wxa b { font-size: 15px; font-weight: 700; }
 .wxa small { font-size: 12.5px; color: var(--muted); }
 #ufc .mvr, #apple .mvr { padding: 8px 0; }
+
+/* ---------- v47: trailers ---------- */
+.trl-img { position: relative; display: block; }
+.trl-img img { display: block; }
+.trl-img i { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font-style: normal; font-size: 11px; display: grid; place-items: center; padding-left: 2px; }

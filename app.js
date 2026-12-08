@@ -1107,6 +1107,95 @@ function svcSheet() {
     <div class="chip-row" style="flex-wrap:wrap">${Object.entries(SVCS).map(([k, n]) => `<button class="habit-chip ${on.has(k) ? 'on' : ''}" data-a="svToggle" data-v="${k}">${on.has(k) ? '✓ ' : ''}${n}</button>`).join('')}</div>`, { onClose: () => { render(); loadStream(); } });
 }
 
+/* ---------- 🍎 Apple software: current public versions (ipsw.me) and the newest releases (Apple's feed), no key ---------- */
+let APL = null;
+const APL_DEV = [['iOS', 'iPhone17,1'], ['iPadOS', 'iPad16,3'], ['macOS', 'Mac16,1']];
+async function loadApple(force) {
+  if (layout().hidden.includes('apple')) return;
+  if (!force && APL && Date.now() - APL.at < 60 * 6e4) return;
+  const [cur, feed] = await Promise.all([
+    cached('apl.cur', 3 * 36e5, async () => {
+      const out = await Promise.all(APL_DEV.map(async ([os, id]) => {
+        const j = await (await fetch(`https://api.ipsw.me/v4/device/${id}?type=ipsw`)).json(), f = j.firmwares[0];
+        return { os, v: f.version, b: f.buildid, d: f.releasedate };
+      }));
+      return out;
+    }),
+    cached('apl.feed', 36e5, async () => {
+      const j = await (await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent('https://developer.apple.com/news/releases/rss/releases.rss'))).json();
+      if (j.status !== 'ok') throw new Error('bad');
+      return j.items.filter(i => /^(iOS|iPadOS|macOS|watchOS|tvOS|visionOS)\b/.test(i.title)).slice(0, 8).map(i => ({ t: i.title, d: i.pubDate.replace(' ', 'T') + 'Z', url: i.link }));
+    }),
+  ]);
+  APL = { at: Date.now(), cur, feed };
+  const el = $('#apple'); if (el) el.outerHTML = appleCard();
+}
+function appleCard() {
+  const head = secHead('🍎 Apple software', '<a class="link-btn" href="https://support.apple.com/en-us/100100" target="_blank" rel="noopener">Security notes ›</a>');
+  if (!APL) return `<section class="card" id="apple">${head}<div class="apl-row">${'<div class="skel" style="height:64px;border-radius:14px"></div>'.repeat(3)}</div></section>`;
+  const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), fresh = t => Date.now() - Date.parse(t) < 7 * 864e5;
+  const tag = t => /\bbeta\b/i.test(t) ? '<span class="rel-d">Beta</span>' : /\bRC\b/.test(t) ? '<span class="rel-d">RC</span>' : '<span class="rel-d hot">Public</span>';
+  return `<section class="card" id="apple">${head}
+    ${APL.cur ? `<div class="apl-row">${APL.cur.map(x => `<div class="apl"><small>${x.os}</small><b>${esc(x.v)}</b><small>${day(x.d)}${fresh(x.d) ? ' · <em>new</em>' : ''}</small><small class="apl-b">${esc(x.b)}</small></div>`).join('')}</div>` : '<div class="muted">Couldn’t load the current versions.</div>'}
+    ${APL.feed && APL.feed.length ? `<div class="fn-sec"><small>Latest from Apple</small></div>${APL.feed.slice(0, 6).map(i => `<a class="mvr" href="${esc(i.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><span class="mv-t"><b>${esc(i.t.replace(/\s*\([^)]*\)\s*$/, ''))}</b><small>${shortDay(Date.parse(i.d))}${(i.t.match(/\(([^)]*)\)\s*$/) || [])[1] ? ' · build ' + esc(i.t.match(/\(([^)]*)\)\s*$/)[1]) : ''}</small></span>${tag(i.t)}</a>`).join('')}` : ''}
+  </section>`;
+}
+
+/* ---------- ⚠️ Severe weather alerts for your saved location (US National Weather Service, no key) ---------- */
+let WXA = { at: 0, sig: '', list: [] };
+async function loadAlerts(force) {
+  if (!S.location || layout().hidden.includes('wxalert')) return;
+  const sig = `${(+S.location.lat).toFixed(2)},${(+S.location.lon).toFixed(2)}`;
+  if (!force && WXA.sig === sig && Date.now() - WXA.at < 10 * 6e4) return;
+  try {
+    const r = await fetch('https://api.weather.gov/alerts/active?point=' + sig, { headers: { Accept: 'application/geo+json' } });
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    WXA = { at: Date.now(), sig, list: (j.features || []).map(f => f.properties).filter(p => p && p.event && p.status === 'Actual')
+      .map(p => ({ ev: p.event, sev: p.severity, head: p.headline || '', desc: p.description || '', todo: p.instruction || '', end: p.ends || p.expires || '', by: p.senderName || '' })) };
+  } catch { WXA = { ...WXA, at: Date.now(), sig }; } // outside the US, or offline: keep whatever was showing
+  const el = $('#wxalert'); if (el) el.outerHTML = alertCard();
+}
+function alertCard() {
+  if (!WXA.list.length) return '<span id="wxalert" hidden></span>';
+  const bad = x => /extreme|severe/i.test(x.sev);
+  return `<section id="wxalert">${WXA.list.slice(0, 3).map((x, i) => `<button class="wxa ${bad(x) ? 'bad' : ''}" data-a="wxAlert" data-i="${i}"><b>${bad(x) ? '🚨' : '⚠️'} ${esc(x.ev)}</b><small>${x.end ? 'Until ' + new Date(x.end).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' · ' : ''}Tap for details</small></button>`).join('')}</section>`;
+}
+
+/* ---------- 🥊 UFC: the next event and its fights (ESPN, no key) ---------- */
+let UFC = null;
+async function loadUFC(force) {
+  if (layout().hidden.includes('ufc')) return;
+  if (!force && UFC && Date.now() - UFC.at < 10 * 6e4) return;
+  const v = await cached('ufc', force ? 0 : 20 * 6e4, async () => {
+    const pick = j => (j.events || []).map(e => ({ name: e.name, d: e.date, venue: e.competitions?.[0]?.venue?.fullName || e.venues?.[0]?.fullName || '', url: (e.links || []).find(l => l.href)?.href || 'https://www.espn.com/mma/schedule',
+      fights: (e.competitions || []).map(c => ({ w: c.type?.abbreviation || c.type?.text || '', st: c.status?.type?.state || 'pre', how: c.status?.type?.shortDetail || '', d: c.date,
+        a: (c.competitors || []).map(x => ({ n: x.athlete?.displayName || '', r: x.records?.[0]?.summary || '', win: !!x.winner })) })).filter(f => f.a.length === 2).reverse() }));
+    let j = await (await fetch('https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard')).json(), evs = pick(j);
+    const live = evs.find(e => Date.parse(e.d) > Date.now() - 30 * 36e5);
+    if (!live) { // the scoreboard is still on a finished event: jump to the next one on the calendar
+      const nx = (j.leagues?.[0]?.calendar || []).map(c => c.startDate).filter(d => d && Date.parse(d) > Date.now()).sort()[0];
+      if (nx) { const k = nx.slice(0, 10).replace(/-/g, ''); j = await (await fetch('https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard?dates=' + k)).json(); evs = pick(j).concat(evs); }
+    }
+    const e = evs.find(x => Date.parse(x.d) > Date.now() - 30 * 36e5) || evs[0]; if (!e) throw new Error('none');
+    return e;
+  });
+  UFC = { at: Date.now(), e: v };
+  const el = $('#ufc'); if (el) el.outerHTML = ufcCard();
+}
+function ufcCard() {
+  const head = secHead('🥊 UFC', UFC?.e ? `<a class="link-btn" href="${esc(UFC.e.url)}" target="_blank" rel="noopener">Full card ›</a>` : '');
+  if (!UFC) return `<section class="card" id="ufc">${head}${'<div class="skel" style="height:44px;margin:4px 0"></div>'.repeat(3)}</section>`;
+  const e = UFC.e; if (!e) return `<section class="card" id="ufc">${head}<div class="muted">Couldn’t load the next event.</div></section>`;
+  const t = Date.parse(e.fights[0]?.d || e.d), now = Date.now(), last = n => n.split(' ').slice(-1)[0];
+  const when = t - now > 864e5 ? `in ${Math.ceil((t - now) / 864e5)}d` : t > now ? `in ${hmin(t - now)}` : e.fights.some(f => f.st !== 'post') ? 'on now' : 'finished';
+  return `<section class="card" id="ufc">${head}
+    <div class="mv-win"><b>${esc(e.name)}</b><br>${new Date(t).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })} · main card ${tm(t)} · ${when}${e.venue ? '<br><span class="muted">' + esc(e.venue) + '</span>' : ''}</div>
+    ${e.fights.slice(0, 5).map((f, i) => `<div class="mvr"><span class="mv-t"><b>${f.a.map(x => (x.win ? '✓ ' : '') + esc(i ? last(x.n) : x.n)).join(' <span class="muted" style="font-weight:500">vs</span> ')}</b><small>${esc(f.w)}${f.st === 'post' ? ' · ' + esc(f.how) : f.a.every(x => x.r) ? ' · ' + f.a.map(x => esc(x.r)).join(' vs ') : ''}</small></span>${i === 0 ? '<span class="rel-d hot">Main</span>' : f.st === 'in' ? '<span class="rel-d hot">Live</span>' : ''}</div>`).join('')}
+    ${e.fights.length > 5 ? `<p class="muted" style="font-size:12.5px;margin:8px 0 0">+ ${e.fights.length - 5} more fights on the card</p>` : ''}
+  </section>`;
+}
+
 /* ---------- 📺 Next episodes for the shows you watch (TVmaze, no key) ---------- */
 let TV = {};
 async function loadTV(force) {
@@ -1886,7 +1975,7 @@ function stocksCard() {
         <div class="px"><b>${x.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><span class="chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${ch.toFixed(2)}%</span></div></div>`; }).join('')}</div>`}
   </section>`;
 }
-const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); loadStream(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
+const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); loadStream(); loadApple(); loadAlerts(); loadUFC(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
 
 /* =========================================================
    FOCUS TIMER
@@ -1942,7 +2031,7 @@ let sw = null, swipeEndedAt = 0;
 let ptr = null;
 async function refreshAll() {
   PF.ts = 0; ANI.day = ''; CAL.ts = 0;
-  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadTV(true), loadStream(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
+  await Promise.allSettled([loadWeather(true), loadNBA(true), loadGTA(true), loadFN(true), loadTV(true), loadStream(true), loadApple(true), loadAlerts(true), loadUFC(true), loadAnime(), loadPortfolio(), loadSpotify(true), loadCal(true), loadStocks(true), syncNow()]);
   softRender();
 }
 document.addEventListener('touchstart', e => {
@@ -2055,6 +2144,9 @@ function viewHome() {
     movies: () => moviesCard(),
     tv: () => tvCard(),
     stream: () => streamCard(),
+    apple: () => appleCard(),
+    wxalert: () => alertCard(),
+    ufc: () => ufcCard(),
     today: () => `<section class="card">
     <div class="today ${ringsDrawn ? '' : 'draw'}">
       <div class="ring-wrap">${rings([tt.total ? tt.done.length / tt.total : 0, dueH.length ? nDone / dueH.length : 0, sessions / FOCUS_GOAL])}</div>
@@ -2202,10 +2294,10 @@ function searchResults(q) {
 }
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
-const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
+const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 GTA 6 updates', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', apple: '🍎 Apple software', wxalert: '⚠️ Severe weather alerts', ufc: '🥊 UFC', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
   moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
-const SECTIONS = [['top', '', ['routine', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
-  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'movies', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'tools', 'countdowns']], ['gta', 'GTA 6', ['gta']]];
+const SECTIONS = [['top', '', ['routine', 'wxalert', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
+  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'tools', 'countdowns']], ['gta', 'GTA 6', ['gta']]];
 // Pay, spending, bills and stocks live in the Money tab, so home shows a one-card summary by default.
 const LAYOUT_DEFAULT = () => ({ v: 2, sections: [], hidden: ['pay', 'spend', 'bills', 'stocks'], collapsed: [] });
 function layout() { if (!S.layout || S.layout.v !== 2) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); } return S.layout; }
@@ -3140,6 +3232,14 @@ const A = {
   svMode: el => { if (el.classList.contains('on')) return; lset('dash.svm', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); },
   svPick: el => { if (el.classList.contains('on')) return; lset('dash.svc', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); loadStream(); },
   svEdit: () => { hapt(); svcSheet(); },
+  wxAlert: el => {
+    const x = WXA.list[+el.dataset.i]; if (!x) return; hapt();
+    const para = t => esc(t).replace(/\n\n+/g, '</p><p style="margin:10px 0 0;font-size:14px">').replace(/\n/g, ' ');
+    openSheet(`<div class="sheet-title">${esc(x.ev)}</div>
+      <p class="muted" style="font-size:13px;margin:0 0 8px">${esc([x.sev, x.end && 'until ' + new Date(x.end).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), x.by].filter(Boolean).join(' · '))}</p>
+      ${x.todo ? `<div class="mv-win"><b>What to do</b><br>${para(x.todo)}</div>` : ''}
+      <p style="margin:10px 0 0;font-size:14px">${para(x.desc || x.head)}</p>`);
+  },
   svToggle: el => {
     const k = el.dataset.v, cur = mySvcs(), on = cur.includes(k);
     if (on && cur.length === 1) return toast('Keep at least one service');

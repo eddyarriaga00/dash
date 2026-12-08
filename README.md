@@ -49,6 +49,9 @@ python3 -m http.server 8787
 - **Next episodes:** add shows and see when the next episode airs (TVmaze).
 - **Free games:** free-to-keep games on Epic, Steam and GOG (GamerPower).
 - **Streaming:** what is new, coming and leaving on the services you pick (Galaxy Movies).
+- **UFC:** the next event with its main-card fights and records (ESPN).
+- **Apple software:** current iOS, iPadOS and macOS versions plus Apple's newest releases (ipsw.me, Apple's release feed).
+- **Severe weather alerts:** active National Weather Service warnings for your saved location, shown only when there is one.
 - **GTA 6 updates:** the latest GTA 6 news, patches and Rockstar posts at the bottom of Home.
 - **Pull to refresh:** pull down at the top of Home to reload weather, shifts, stocks, StockBot, Spotify, scores and sync.
 - **Rings, haptics, badge:** Fitness-style rings for tasks, habits and focus; light haptics on iPhone; the app icon shows tasks due.

@@ -1085,3 +1085,18 @@ body::before { display: none; }                                   /* flat backgr
 .sv-src { display: block; margin-top: 8px; font-size: 11.5px; color: var(--muted); text-decoration: none; text-align: right; }
 #stream .mvr { padding: 8px 0; }
 #stream .lg-sw { flex: none; }
+
+/* ---------- v46: Apple software, weather alerts, UFC ---------- */
+.apl-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 6px; }
+.apl { background: var(--surface-2); border-radius: 14px; padding: 10px 8px; display: flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; min-width: 0; }
+.apl b { font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
+.apl small { font-size: 11.5px; color: var(--muted); }
+.apl small em { font-style: normal; font-weight: 700; color: var(--accent); }
+.apl .apl-b { font-size: 10.5px; opacity: .75; font-variant-numeric: tabular-nums; }
+#wxalert { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.wxa { display: flex; flex-direction: column; gap: 2px; text-align: left; border: 0; font: inherit; color: var(--text); cursor: pointer; padding: 12px 14px; border-radius: 16px;
+  background: color-mix(in srgb, var(--warn) 20%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, transparent); }
+.wxa.bad { background: color-mix(in srgb, var(--danger) 20%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 60%, transparent); }
+.wxa b { font-size: 15px; font-weight: 700; }
+.wxa small { font-size: 12.5px; color: var(--muted); }
+#ufc .mvr, #apple .mvr { padding: 8px 0; }

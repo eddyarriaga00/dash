@@ -52,7 +52,8 @@ python3 -m http.server 8787
 - **UFC:** the next event with its main-card fights and records (ESPN).
 - **New trailers:** the newest movie and show trailers, tap to watch.
 - **Game news:** the GTA 6 card now follows any game you add.
-- **Apple software:** current iOS, iPadOS and macOS versions plus Apple's newest releases (ipsw.me, Apple's release feed).
+- **Apple software:** current iOS, iPadOS and macOS versions plus Apple's newest releases (ipsw.me, Apple's release feed). A News switch shows headlines from MacRumors and 9to5Mac.
+- **Dinner idea:** a random meal with ingredients and steps (TheMealDB).
 - **Severe weather alerts:** active National Weather Service warnings for your saved location, shown only when there is one.
 - **GTA 6 updates:** the latest GTA 6 news, patches and Rockstar posts at the bottom of Home.
 - **Pull to refresh:** pull down at the top of Home to reload weather, shifts, stocks, StockBot, Spotify, scores and sync.

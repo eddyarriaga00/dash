@@ -1127,18 +1127,75 @@ async function loadApple(force) {
       return j.items.filter(i => /^(iOS|iPadOS|macOS|watchOS|tvOS|visionOS)\b/.test(i.title)).slice(0, 8).map(i => ({ t: i.title, d: i.pubDate.replace(' ', 'T') + 'Z', url: i.link }));
     }),
   ]);
-  APL = { at: Date.now(), cur, feed };
+  APL = { at: Date.now(), cur, feed, news: APL?.news };
+  const el = $('#apple'); if (el) el.outerHTML = appleCard();
+  loadAppleNews(force);
+}
+// Apple headlines from MacRumors and 9to5Mac, newest first. Only fetched when the News side is showing.
+async function loadAppleNews(force) {
+  if (!APL || lget('dash.apv', 'sw') !== 'news') return;
+  const txt = t => String(t || '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&#8217;|&#8216;/g, '’').replace(/&quot;|&#8220;|&#8221;/g, '"').replace(/&#8211;|&#8212;/g, '–');
+  const v = await cached('apl.news', force ? 0 : 30 * 6e4, async () => {
+    const got = await Promise.allSettled([['MacRumors', 'https://feeds.macrumors.com/MacRumors-All'], ['9to5Mac', 'https://9to5mac.com/feed/']].map(async ([src, u]) => {
+      const j = await (await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(u))).json(); if (j.status !== 'ok') throw new Error('bad');
+      return j.items.filter(i => /^https:\/\//.test(i.link || '')).map(i => ({ t: txt(i.title), url: i.link, src, at: Date.parse(String(i.pubDate).replace(' ', 'T') + 'Z') }));
+    }));
+    const all = got.flatMap(r => r.status === 'fulfilled' ? r.value : []); if (!all.length) throw new Error('none');
+    const seen = new Set();
+    return all.filter(x => x.at && !/\b(deals?|save \$|discount|sale|sponsored|giveaway)\b/i.test(x.t)).sort((a, b) => b.at - a.at).filter(x => { const k = x.t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').slice(0, 40); return !seen.has(k) && seen.add(k); }).slice(0, 12);
+  });
+  APL.news = v || APL.news || [];
   const el = $('#apple'); if (el) el.outerHTML = appleCard();
 }
 function appleCard() {
-  const head = secHead('🍎 Apple software', '<a class="link-btn" href="https://support.apple.com/en-us/100100" target="_blank" rel="noopener">Security notes ›</a>');
+  const view = lget('dash.apv', 'sw');
+  const head = secHead(view === 'news' ? '🍎 Apple news' : '🍎 Apple software', `<span class="lg-sw">${[['sw', 'Software'], ['news', 'News']].map(([k, n]) => `<button class="${view === k ? 'on' : ''}" data-a="aplView" data-v="${k}">${n}</button>`).join('')}</span>`);
+  if (view === 'news' && APL) {
+    const age = t => { const m = Math.max(1, Math.round((Date.now() - t) / 6e4)); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+    return `<section class="card" id="apple">${head}${!APL.news ? '<div class="skel" style="height:44px;margin:4px 0"></div>'.repeat(4) : !APL.news.length ? '<div class="muted">Couldn’t load Apple news right now.</div>'
+      : APL.news.slice(0, 6).map(x => `<a class="mvr" href="${esc(x.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><span class="mv-t"><b class="wrap2">${esc(x.t)}</b><small>${x.src} · ${age(x.at)}</small></span></a>`).join('')}</section>`;
+  }
   if (!APL) return `<section class="card" id="apple">${head}<div class="apl-row">${'<div class="skel" style="height:64px;border-radius:14px"></div>'.repeat(3)}</div></section>`;
   const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), fresh = t => Date.now() - Date.parse(t) < 7 * 864e5;
   const tag = t => /\bbeta\b/i.test(t) ? '<span class="rel-d">Beta</span>' : /\bRC\b/.test(t) ? '<span class="rel-d">RC</span>' : '<span class="rel-d hot">Public</span>';
   return `<section class="card" id="apple">${head}
     ${APL.cur ? `<div class="apl-row">${APL.cur.map(x => `<div class="apl"><small>${x.os}</small><b>${esc(x.v)}</b><small>${day(x.d)}${fresh(x.d) ? ' · <em>new</em>' : ''}</small><small class="apl-b">${esc(x.b)}</small></div>`).join('')}</div>` : '<div class="muted">Couldn’t load the current versions.</div>'}
     ${APL.feed && APL.feed.length ? `<div class="fn-sec"><small>Latest from Apple</small></div>${APL.feed.slice(0, 6).map(i => `<a class="mvr" href="${esc(i.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><span class="mv-t"><b>${esc(i.t.replace(/\s*\([^)]*\)\s*$/, ''))}</b><small>${shortDay(Date.parse(i.d))}${(i.t.match(/\(([^)]*)\)\s*$/) || [])[1] ? ' · build ' + esc(i.t.match(/\(([^)]*)\)\s*$/)[1]) : ''}</small></span>${tag(i.t)}</a>`).join('')}` : ''}
+    <a class="sv-src" href="https://support.apple.com/en-us/100100" target="_blank" rel="noopener">Security notes ›</a>
   </section>`;
+}
+
+/* ---------- 🍽️ Dinner idea: a random meal with ingredients and steps (TheMealDB, no key) ---------- */
+let MEAL = null;
+async function loadMeal(fresh) {
+  if (layout().hidden.includes('meal')) return;
+  if (!fresh && MEAL) return;
+  const get = async () => {
+    for (let i = 0; i < 4; i++) { // skip desserts and sides: this is for dinner
+      const m = (await (await fetch('https://www.themealdb.com/api/json/v1/1/random.php')).json()).meals[0];
+      if (i < 3 && /dessert|side|starter|breakfast|miscellaneous/i.test(m.strCategory || '')) continue;
+      const ing = []; for (let n = 1; n <= 20; n++) { const a = (m['strIngredient' + n] || '').trim(), q = (m['strMeasure' + n] || '').trim(); if (a) ing.push(q ? `${q} ${a}` : a); }
+      return { id: m.idMeal, t: m.strMeal, cat: m.strCategory || '', area: m.strArea || '', img: m.strMealThumb || '', ing, how: m.strInstructions || '', yt: /^https:\/\//.test(m.strYoutube || '') ? m.strYoutube : '', src: /^https:\/\//.test(m.strSource || '') ? m.strSource : '' };
+    }
+  };
+  const v = await cached('meal', fresh ? 0 : 18 * 36e5, get);
+  MEAL = { m: v };
+  const el = $('#meal'); if (el) el.outerHTML = mealCard();
+}
+function mealCard() {
+  const head = secHead('🍽️ Dinner idea', MEAL?.m ? '<button class="link-btn" data-a="mealNew">Another ↻</button>' : '');
+  if (!MEAL) return `<section class="card" id="meal">${head}<div class="skel" style="height:84px;border-radius:14px"></div></section>`;
+  const m = MEAL.m; if (!m) return `<section class="card" id="meal">${head}<div class="muted">Couldn’t load an idea.</div><button class="chip" data-a="mealNew" style="margin-top:10px">Try again</button></section>`;
+  return `<section class="card" id="meal">${head}<button class="meal" data-a="mealOpen">${m.img ? `<img src="${esc(m.img)}/medium" alt="" loading="lazy" onerror="this.onerror=null;this.src='${esc(m.img)}'">` : ''}<span class="mv-t"><b class="wrap2">${esc(m.t)}</b><small>${esc([m.area && m.area !== 'Unknown' ? m.area : '', m.cat, m.ing.length + ' ingredients'].filter(Boolean).join(' · '))}</small><small class="meal-go">See recipe ›</small></span></button></section>`;
+}
+function mealSheet() {
+  const m = MEAL?.m; if (!m) return;
+  const steps = m.how.split(/\r?\n+/).map(x => x.replace(/^\s*(step\s*\d+[:.]?|\d+[.)])\s*/i, '').trim()).filter(x => x.length > 2);
+  openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">${esc(m.t)}</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    ${m.img ? `<img src="${esc(m.img)}" alt="" style="width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:16px">` : ''}
+    <div class="fn-sec"><small>Ingredients</small></div><ul class="meal-ing">${m.ing.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <div class="fn-sec"><small>Steps</small></div><ol class="meal-how">${steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+    <div class="btn-row">${m.yt ? `<a class="btn secondary" href="${esc(m.yt)}" target="_blank" rel="noopener" style="text-align:center">▶ Watch video</a>` : ''}${m.src ? `<a class="btn secondary" href="${esc(m.src)}" target="_blank" rel="noopener" style="text-align:center">Original recipe</a>` : ''}</div>`, { full: true });
 }
 
 /* ---------- ⚠️ Severe weather alerts for your saved location (US National Weather Service, no key) ---------- */
@@ -2027,7 +2084,7 @@ function stocksCard() {
         <div class="px"><b>${x.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b><span class="chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${ch.toFixed(2)}%</span></div></div>`; }).join('')}</div>`}
   </section>`;
 }
-const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); loadStream(); loadTrailers(); loadApple(); loadAlerts(); loadUFC(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
+const loadWidgets = () => { if (S.tab === 'home') { loadNBA(); loadAnime(); loadPortfolio(); loadSpotify(); loadGTA(); loadFN(); loadFree(); loadMovies(); loadTV(); loadStream(); loadTrailers(); loadApple(); loadMeal(); loadAlerts(); loadUFC(); } if (S.tab === 'home' || S.tab === 'money') { loadCal(); loadStocks(); } };
 
 /* =========================================================
    FOCUS TIMER
@@ -2198,6 +2255,7 @@ function viewHome() {
     stream: () => streamCard(),
     trailers: () => trailersCard(),
     apple: () => appleCard(),
+    meal: () => mealCard(),
     wxalert: () => alertCard(),
     ufc: () => ufcCard(),
     today: () => `<section class="card">
@@ -2347,10 +2405,10 @@ function searchResults(q) {
 }
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
-const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 Game news', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', trailers: '🎞️ New trailers', apple: '🍎 Apple software', wxalert: '⚠️ Severe weather alerts', ufc: '🥊 UFC', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
+const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 Game news', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', trailers: '🎞️ New trailers', apple: '🍎 Apple software & news', meal: '🍽️ Dinner idea', wxalert: '⚠️ Severe weather alerts', ufc: '🥊 UFC', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
   moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
 const SECTIONS = [['top', '', ['routine', 'wxalert', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
-  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'trailers', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'tools', 'countdowns']], ['gta', 'Game news', ['gta']]];
+  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'trailers', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'meal', 'tools', 'countdowns']], ['gta', 'Game news', ['gta']]];
 // Pay, spending, bills and stocks live in the Money tab, so home shows a one-card summary by default.
 const LAYOUT_DEFAULT = () => ({ v: 2, sections: [], hidden: ['pay', 'spend', 'bills', 'stocks'], collapsed: [] });
 function layout() { if (!S.layout || S.layout.v !== 2) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); } return S.layout; }
@@ -3285,6 +3343,9 @@ const A = {
   svMode: el => { if (el.classList.contains('on')) return; lset('dash.svm', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); },
   svPick: el => { if (el.classList.contains('on')) return; lset('dash.svc', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); loadStream(); },
   svEdit: () => { hapt(); svcSheet(); },
+  aplView: el => { if (el.classList.contains('on')) return; lset('dash.apv', el.dataset.v); hapt(); const c = $('#apple'); if (c) c.outerHTML = appleCard(); loadAppleNews(); },
+  mealNew: async el => { hapt(); el.disabled = true; await loadMeal(true); },
+  mealOpen: () => { hapt(); mealSheet(); },
   gamePick: el => {
     if (el.classList.contains('on')) return; try { localStorage.setItem('dash.gm', el.dataset.v); } catch { } hapt();
     GTA = gameSaved(curGame()); const c = $('#gta'); if (c) c.outerHTML = gtaCard(); loadGTA();

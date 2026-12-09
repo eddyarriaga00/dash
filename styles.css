@@ -1116,3 +1116,14 @@ body::before { display: none; }                                   /* flat backgr
 .meal-ing li { break-inside: avoid; margin-bottom: 4px; }
 .meal-how { margin: 4px 0 12px; padding-left: 22px; font-size: 14.5px; line-height: 1.45; }
 .meal-how li { margin-bottom: 8px; }
+
+/* ---------- v49: weather tips and 7-day strip, own events, send to Apple Calendar ---------- */
+.w-tips { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; font-weight: 550; }
+.w-sw { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.w-sw button { border: 0; font: inherit; font-size: 12px; font-weight: 650; padding: 4px 10px; border-radius: 99px; background: rgba(255,255,255,.14); color: inherit; opacity: .8; cursor: pointer; }
+.w-sw button.on { background: rgba(255,255,255,.32); opacity: 1; }
+.w-aqi { margin-left: auto; font-size: 12px; font-weight: 600; opacity: .85; }
+.weather .w-sw + .hours { margin-top: 10px; }
+.hour.d7 { width: 50px; }
+.hour .lo { font-size: 12px; opacity: .7; }
+.cal-day .sec-head > span { flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }

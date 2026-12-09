@@ -852,13 +852,15 @@ async function loadWeather(force = false) {
   try {
     const { lat, lon } = S.location, f = S.units === 'F';
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m` +
+      `&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,wind_gusts_10m,relative_humidity_2m,precipitation` +
       `&hourly=temperature_2m,weather_code,precipitation_probability,is_day` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,uv_index_max` +
-      `&temperature_unit=${f ? 'fahrenheit' : 'celsius'}&wind_speed_unit=${f ? 'mph' : 'kmh'}&timezone=auto&forecast_days=7`;
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,uv_index_max,precipitation_sum,wind_gusts_10m_max` +
+      `&temperature_unit=${f ? 'fahrenheit' : 'celsius'}&wind_speed_unit=${f ? 'mph' : 'kmh'}&precipitation_unit=${f ? 'inch' : 'mm'}&timezone=auto&forecast_days=7`;
     const r = await fetch(url);
     if (!r.ok) throw new Error(r.status);
-    W = { data: await r.json(), ts: Date.now(), sig: locSig() };
+    W = { data: await r.json(), ts: Date.now(), sig: locSig(), aqi: W.sig === locSig() ? W.aqi : null };
+    // Air quality comes from a second, optional call: the forecast still shows if it fails.
+    try { const a = await (await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi&timezone=auto`)).json(); if (a.current && a.current.us_aqi != null) W.aqi = Math.round(a.current.us_aqi); } catch { }
     try { localStorage.setItem('dash.weather', JSON.stringify(W)); } catch { }
   } catch {
     if (force) toast('Couldn’t reach weather service');
@@ -866,6 +868,31 @@ async function loadWeather(force = false) {
 }
 function refreshWeather() { const el = $('#weather'); if (el) el.outerHTML = weatherCard(); }
 
+const aqiWord = n => n <= 50 ? 'Good' : n <= 100 ? 'Moderate' : n <= 150 ? 'Unhealthy if sensitive' : n <= 200 ? 'Unhealthy' : 'Very unhealthy';
+const wxView = () => { try { return localStorage.getItem('dash.wxv') || 'hours'; } catch { return 'hours'; } };
+// Plain-language takeaways from the forecast: rain timing, what to wear, and what it'll be like when you leave for work.
+function wxTips(d) {
+  const c = d.current, F = S.units === 'F', toF = t => F ? t : t * 9 / 5 + 32, tips = [];
+  const start = Math.max(0, d.hourly.time.indexOf(c.time.slice(0, 13) + ':00')), hr = i => { const h = +d.hourly.time[i].slice(11, 13); return (h % 12 || 12) + (h < 12 ? 'a' : 'p'); };
+  const next = d.hourly.precipitation_probability.slice(start, start + 12), wet = next.findIndex(p => p >= 50), snow = i => /snow|sleet|ice/i.test(wmo(d.hourly.weather_code[i], 1).label);
+  if (wet === 0) { const dry = next.findIndex(p => p < 35); tips.push(`${snow(start) ? '🌨️ Snow' : '☔ Rain'} right now${dry > 0 ? `, easing around ${hr(start + dry)}` : ''}`); }
+  else if (wet > 0) tips.push(`${snow(start + wet) ? '🌨️ Snow' : '☔ Rain'} likely around ${hr(start + wet)} (${next[wet]}%)${snow(start + wet) ? '' : ', bring an umbrella'}`);
+  else if (Math.max(...next) < 20) tips.push('🌤️ Dry for the next 12 hours');
+  const feels = toF(c.apparent_temperature);
+  if (feels <= 32) tips.push(`🧤 Feels like ${Math.round(c.apparent_temperature)}°: coat and gloves`);
+  else if (feels <= 45) tips.push(`🧥 Feels like ${Math.round(c.apparent_temperature)}°: wear a coat`);
+  else if (feels >= 92) tips.push(`🥵 Feels like ${Math.round(c.apparent_temperature)}°: stay cool and drink water`);
+  else if (c.is_day && (d.daily.uv_index_max[0] || 0) >= 7) tips.push(`🧴 UV is high today (${Math.round(d.daily.uv_index_max[0])})`);
+  if (W.aqi > 100) tips.push(`😷 Air quality is ${aqiWord(W.aqi).toLowerCase()} (${W.aqi})`);
+  try {
+    const now = Date.now(), sh = shifts().find(e => !e.allDay && e.start > now && e.start - now < 14 * 36e5);
+    if (sh) {
+      const pl = fromPlace(), at = pl.mins ? leaveAt(sh.start) : sh.start, k = new Date(at), key = `${dkey(k)}T${pad(k.getHours())}:00`, i = d.hourly.time.indexOf(key);
+      if (i >= 0 && at > now) tips.push(`🚗 ${pl.mins ? 'Leaving' : 'Work'} at ${tm(at)}: ${Math.round(d.hourly.temperature_2m[i])}°, ${d.hourly.precipitation_probability[i] >= 50 ? (snow(i) ? 'snow likely' : 'rain likely') : wmo(d.hourly.weather_code[i], d.hourly.is_day[i]).label.toLowerCase()}`);
+    }
+  } catch { }
+  return tips.slice(0, 3);
+}
 function weatherCard() {
   if (!S.location) return `
     <section class="card weather w-empty" id="weather">
@@ -885,6 +912,9 @@ function weatherCard() {
     const lbl = j === 0 ? 'Now' : (h % 12 || 12) + (h < 12 ? 'a' : 'p');
     return `<div class="hour"><span>${lbl}</span><span class="e">${wmo(d.hourly.weather_code[i], d.hourly.is_day[i]).icon}</span><span class="p">${p >= 20 ? p + '%' : ''}</span><b>${Math.round(d.hourly.temperature_2m[i])}°</b></div>`;
   }).join('');
+  const view = wxView(), tips = wxTips(d);
+  const days = d.daily.time.map((k, i) => { const p = d.daily.precipitation_probability_max[i];
+    return `<div class="hour d7"><span>${i === 0 ? 'Today' : fmtDate(k, { weekday: 'short' })}</span><span class="e">${wmo(d.daily.weather_code[i]).icon}</span><span class="p">${p >= 20 ? p + '%' : ''}</span><b>${Math.round(d.daily.temperature_2m_max[i])}°</b><span class="lo">${Math.round(d.daily.temperature_2m_min[i])}°</span></div>`; }).join('');
   return `
     <section class="card weather w-${kind} pressable" id="weather" data-a="weatherSheet">
       ${wLoading ? '<div class="w-loading"></div>' : ''}
@@ -897,7 +927,9 @@ function weatherCard() {
         <div class="w-icon">${w.icon}</div>
       </div>
       <div class="w-meta"><span>H ${Math.round(d.daily.temperature_2m_max[0])}° · L ${Math.round(d.daily.temperature_2m_min[0])}°</span><span>Feels ${Math.round(c.apparent_temperature)}°</span><span>💨 ${Math.round(c.wind_speed_10m)} ${S.units === 'F' ? 'mph' : 'km/h'}</span></div>
-      <div class="hours">${hours}</div>
+      ${tips.length ? `<div class="w-tips">${tips.map(t => `<span>${t}</span>`).join('')}</div>` : ''}
+      <div class="w-sw">${[['hours', 'Hourly'], ['days', '7 days']].map(([k, n]) => `<button class="${view === k ? 'on' : ''}" data-a="wxView" data-v="${k}">${n}</button>`).join('')}${W.aqi != null ? `<span class="w-aqi">AQI ${W.aqi} · ${aqiWord(W.aqi)}</span>` : ''}</div>
+      <div class="hours">${view === 'days' ? days : hours}</div>
     </section>`;
 }
 
@@ -916,13 +948,17 @@ function weatherSheet() {
     <div class="sheet-head"><div class="sheet-title" style="margin:0">${esc(S.location.name)}</div><div class="spacer"></div>
       <button class="icon-btn" data-a="refreshWeather" aria-label="Refresh">${I.reset}</button></div>
     <div class="stat-grid">
+      <div class="stat"><small>Feels like</small><b>${Math.round(d.current.apparent_temperature)}°</b></div>
+      <div class="stat"><small>Rain today</small><b>${d.daily.precipitation_sum ? +(d.daily.precipitation_sum[0] || 0).toFixed(2) + (S.units === 'F' ? '″' : ' mm') : '–'}</b></div>
+      <div class="stat"><small>Air quality</small><b>${W.aqi != null ? W.aqi : '–'}</b></div>
       <div class="stat"><small>Humidity</small><b>${d.current.relative_humidity_2m}%</b></div>
       <div class="stat"><small>UV max</small><b>${Math.round(d.daily.uv_index_max[0] ?? 0)}</b></div>
-      <div class="stat"><small>Wind</small><b>${Math.round(d.current.wind_speed_10m)}</b></div>
+      <div class="stat"><small>Wind · gusts</small><b>${Math.round(d.current.wind_speed_10m)} · ${Math.round(d.daily.wind_gusts_10m_max ? d.daily.wind_gusts_10m_max[0] : d.current.wind_speed_10m)}</b></div>
       <div class="stat"><small>Sunrise</small><b>${t(d.daily.sunrise[0])}</b></div>
       <div class="stat"><small>Sunset</small><b>${t(d.daily.sunset[0])}</b></div>
       <div class="stat"><small>Updated</small><b>${new Date(W.ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</b></div>
     </div>
+    ${wxTips(d).length ? `<div class="mv-win" style="margin-top:12px">${wxTips(d).join('<br>')}</div>` : ''}
     <div class="days">${days}</div>`);
 }
 
@@ -1116,8 +1152,13 @@ async function loadApple(force) {
   const [cur, feed] = await Promise.all([
     cached('apl.cur', 3 * 36e5, async () => {
       const out = await Promise.all(APL_DEV.map(async ([os, id]) => {
-        const j = await (await fetch(`https://api.ipsw.me/v4/device/${id}?type=ipsw`)).json(), f = j.firmwares[0];
-        return { os, v: f.version, b: f.buildid, d: f.releasedate };
+        try {
+          const j = await (await fetch(`https://api.ipsw.me/v4/device/${id}?type=ipsw`)).json(), f = j.firmwares[0];
+          return { os, v: f.version, b: f.buildid, d: f.releasedate };
+        } catch { // ipsw.me sometimes can't be read from a web page: endoflife.date has the same version, without the build number
+          const j = await (await fetch(`https://endoflife.date/api/${os.toLowerCase()}.json`)).json();
+          return { os, v: j[0].latest, b: '', d: j[0].latestReleaseDate + 'T12:00:00Z' };
+        }
       }));
       return out;
     }),
@@ -1879,9 +1920,97 @@ function workCard() {
   </section>`;
 }
 // The month calendar, right on the home screen.
+
+/* ---------- your own calendar events (anything that isn't a shift), saved and synced in S.events ---------- */
+const EV_REP = { weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' };
+function eventOn(ev, k) {
+  if (k < ev.day) return false; if (k === ev.day) return true;
+  const a = parseKey(ev.day), b = parseKey(k);
+  return ev.repeat === 'weekly' ? a.getDay() === b.getDay() : ev.repeat === 'monthly' ? a.getDate() === b.getDate() : ev.repeat === 'yearly' ? ev.day.slice(5) === k.slice(5) : false;
+}
+// Each time one of your events happens between two day-starts.
+function eventOccs(from, to) {
+  const out = [], list = S.events || []; if (!list.length) return out;
+  for (let d = new Date(from); d.getTime() < to; d = addDays(d, 1)) {
+    const k = dkey(d);
+    for (const ev of list) if (eventOn(ev, k)) {
+      const start = ev.allDay ? parseKey(k).getTime() : atTime(k, ev.from || '09:00');
+      let end = ev.allDay ? start + 864e5 - 6e4 : ev.to ? atTime(k, ev.to) : start + 36e5; if (!ev.allDay && end <= start) end += 864e5;
+      out.push({ ...ev, k, start, end });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+function eventSheet(x) {
+  const isNew = !x || !x.id; x = x || { title: '', day: dkey(), allDay: false, from: '18:00', to: '19:00', emoji: '📅', repeat: '', note: '' };
+  openSheet(`
+  <form data-form="event" data-id="${x.id || ''}" autocomplete="off">
+    <div class="sheet-title">${isNew ? 'New event' : 'Edit event'}</div>
+    <input class="input lg" name="title" value="${esc(x.title)}" placeholder="Dentist, dinner, concert…" required maxlength="60">
+    <label class="label">Day</label><input class="input" type="date" name="day" value="${esc(x.day)}" required>
+    <label class="row" style="padding:12px 0 2px;display:flex;align-items:center;gap:10px"><span style="flex:1;font-weight:600">All day</span><span class="toggle"><input type="checkbox" name="allDay" ${x.allDay ? 'checked' : ''} onchange="document.getElementById('ev-times').hidden = this.checked"><i></i></span></label>
+    <div class="grid2" id="ev-times" ${x.allDay ? 'hidden' : ''}>
+      <div><label class="label" style="margin-top:6px">Starts</label><input class="input" type="time" name="from" value="${esc(x.from || '18:00')}"></div>
+      <div><label class="label" style="margin-top:6px">Ends</label><input class="input" type="time" name="to" value="${esc(x.to || '')}"></div>
+    </div>
+    <label class="label">Repeats</label>
+    <select class="input" name="repeat"><option value="">Doesn’t repeat</option>${Object.entries(EV_REP).map(([k, n]) => `<option value="${k}" ${x.repeat === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <label class="label">Note</label><input class="input" name="note" value="${esc(x.note || '')}" placeholder="Optional: address, what to bring…" maxlength="80">
+    <label class="label">Icon</label>${emojiPicker(['📅', '🦷', '🩺', '🍽️', '🎉', '🎂', '✈️', '🎬', '🎮', '💪', '🚗', '💇', '🛒', '👪', '❤️', '🎵'], x.emoji || '📅')}
+    <div class="btn-row"><button class="btn">${isNew ? 'Add event' : 'Save'}</button>${isNew ? '' : `<button type="button" class="btn danger" data-a="deleteEvent" data-id="${x.id}">Delete event</button>`}</div>
+  </form>`);
+}
+
+/* ---------- send shifts and events to Apple Calendar ----------
+   iPhones often refuse calendar files made inside a web app, so the main route is a one-time Apple Shortcut
+   ("Dash to Calendar") that receives lines of "Title|start|end" and adds each one. The .ics file is the backup (best opened on a Mac). */
+const CS_KEY = 'dash.calsent';
+const csSent = () => { try { return JSON.parse(localStorage.getItem(CS_KEY)) || {}; } catch { return {}; } };
+const csOpts = () => { try { return { shifts: true, events: true, tasks: false, ...(JSON.parse(localStorage.getItem('dash.calopts')) || {}) }; } catch { return { shifts: true, events: true, tasks: false }; } };
+function calItems(o = csOpts()) {
+  const now = Date.now(), day0 = parseKey(dkey()).getTime(), out = [];
+  if (o.shifts) for (const e of shifts()) if (!e.allDay && (e.end || e.start) > now) out.push({ uid: 'shift-' + dkey(new Date(e.start)), title: S.job || 'Work', start: e.start, end: e.end || e.start + 36e5 });
+  if (o.events) for (const e of eventOccs(day0, day0 + 60 * 864e5)) if (e.end > now) out.push({ uid: `ev-${e.id}-${e.k}`, title: e.title, start: e.start, end: e.end, allDay: e.allDay, note: e.note });
+  if (o.tasks) for (const t of S.tasks) if (t.due && !t.done && t.due >= dkey()) { const st = parseKey(t.due).getTime(); out.push({ uid: 'task-' + t.id, title: '✅ ' + t.text, start: st, end: st + 864e5 - 6e4, allDay: true }); }
+  return out.map(x => ({ ...x, sig: `${x.start}|${x.end}|${x.title}` })).sort((a, b) => a.start - b.start);
+}
+const csWhen = t => { const d = new Date(t); return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} at ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`; };
+function buildICS(items) {
+  const z = t => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''), dd = t => dkey(new Date(t)).replace(/-/g, ''), q = v => String(v || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Dash//EN', 'CALSCALE:GREGORIAN', ...items.flatMap(x => ['BEGIN:VEVENT', `UID:dash-${x.uid}@dash`, `DTSTAMP:${z(Date.now())}`,
+    ...(x.allDay ? [`DTSTART;VALUE=DATE:${dd(x.start)}`, `DTEND;VALUE=DATE:${dd(x.start + 864e5)}`] : [`DTSTART:${z(x.start)}`, `DTEND:${z(x.end)}`]), `SUMMARY:${q(x.title)}`, ...(x.note ? [`DESCRIPTION:${q(x.note)}`] : []), 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n');
+}
+function calSendSheet() {
+  const o = csOpts(), all = calItems(o), sent = csSent(), fresh = all.filter(x => sent[x.uid] !== x.sig), used = Object.keys(sent).length > 0;
+  const n = k => calItems({ shifts: k === 'shifts', events: k === 'events', tasks: k === 'tasks' }).length;
+  const day = t => new Date(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">Send to Apple Calendar</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    <div class="list" style="box-shadow:none;flex:none">${[['shifts', '💼 Work shifts'], ['events', '📅 My events'], ['tasks', '✅ Tasks with a due date']].map(([k, label]) => `<label class="row"><span class="row-title" style="flex:1">${label}<small class="muted" style="display:block;font-weight:500">${n(k)} coming up</small></span><span class="toggle"><input type="checkbox" data-change="csOpt" data-k="${k}" ${o[k] ? 'checked' : ''}><i></i></span></label>`).join('')}</div>
+    ${fresh.length ? `<div class="mv-win" style="margin-top:12px"><b>${fresh.length} to send</b><br><span class="muted">${fresh.slice(0, 4).map(x => `${esc(x.title)} · ${day(x.start)}${x.allDay ? '' : ' ' + tm(x.start)}`).join('<br>')}${fresh.length > 4 ? `<br>+ ${fresh.length - 4} more` : ''}</span></div>` : `<div class="mv-win" style="margin-top:12px">${all.length ? '✓ Everything here has already been sent.' : 'Nothing coming up to send.'}</div>`}
+    <button class="btn" style="width:100%;margin-top:4px" data-a="csGo" ${fresh.length ? '' : 'disabled'}>Add ${fresh.length || ''} to Apple Calendar</button>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">Dash remembers what it sent, so next time only new or changed ones go over. ${used ? '<button class="link-btn" data-a="csReset">Send everything again</button>' : ''}</p>
+    <details style="margin-top:14px" ${used ? '' : 'open'}><summary style="font-weight:650">One-time setup: make the shortcut (2 minutes)</summary>
+      <ol class="meal-how" style="margin-top:10px">
+        <li>Open the <b>Shortcuts</b> app, tap <b>+</b>, and name it exactly <b>Dash to Calendar</b>.</li>
+        <li>Add <b>Split Text</b>. Set it to split <b>Shortcut Input</b> by <b>New Lines</b>. If it asks, let the shortcut receive <b>Text</b>.</li>
+        <li>Add <b>Repeat with Each</b> (it uses the Split Text result).</li>
+        <li>Inside the repeat, add <b>Split Text</b> again: split <b>Repeat Item</b> by <b>Custom</b> and type <b>|</b></li>
+        <li>Inside the repeat, add <b>Add New Event</b>. For the title pick the Split Text result and choose <b>First Item</b>. For Start Date choose <b>Item at Index 2</b>, for End Date <b>Item at Index 3</b>. Pick your calendar and turn off “Show Compose Sheet”.</li>
+        <li>Tap Done. Come back here and tap the button above. The first time, allow Dash to run it.</li>
+      </ol>
+      <button class="btn secondary" style="width:100%" data-a="csTest">Send one test event</button>
+    </details>
+    <details style="margin-top:12px"><summary class="muted" style="font-size:14px">Or get a calendar file (best opened on your Mac)</summary>
+      <p class="muted" style="font-size:13px;margin:8px 0">Opens in Calendar and adds everything at once. Events added this way update instead of doubling if you import again.</p>
+      <button class="btn secondary" style="width:100%" data-a="csFile" ${all.length ? '' : 'disabled'}>Download calendar file (${all.length})</button></details>`, { full: true });
+}
+function csRun(items) {
+  const text = items.map(x => `${x.title.replace(/[|\n]/g, ' ')}|${csWhen(x.start)}|${csWhen(x.end)}`).join('\n');
+  location.href = `shortcuts://run-shortcut?name=${encodeURIComponent('Dash to Calendar')}&input=text&text=${encodeURIComponent(text)}`;
+}
 function weekCard() {
   if (!calView.sel) { calView.sel = dkey(); calView.ym = calView.sel.slice(0, 7); }
-  return `<section class="card" id="week">${secHead('🗓️ Calendar')}<div id="calbody">${calBody()}</div></section>`;
+  return `<section class="card" id="week">${secHead('🗓️ Calendar', '<button class="link-btn" data-a="calSend">Apple Calendar ↗</button>')}<div id="calbody">${calBody()}</div></section>`;
 }
 /* ---------- full calendar: any month, everything Dash knows about each day ---------- */
 const calView = { ym: '', sel: '' };
@@ -1915,6 +2044,8 @@ function dayItems(from, to) {
     for (const b of S.bills || []) if (Math.min(b.day, last) === d.getDate()) put(k, { type: 'bill', o: 3, icon: b.emoji || '🧾', t: 2, title: b.name, sub: `Bill due${b.amount ? ' · ' + money(b.amount) : ''}`, id: b.id });
     for (const c of S.countdowns || []) if (c.date === k || (c.yearly && c.date.slice(5) === k.slice(5))) put(k, { type: 'cd', o: 6, icon: c.emoji || '⏳', t: 3, title: c.title, sub: 'Countdown', id: c.id });
   }
+  for (const e of eventOccs(from, to)) put(e.k, { type: 'event', mine: true, o: e.allDay ? 0 : 1, icon: e.emoji || '📅', t: e.start, title: e.title, id: e.id,
+    sub: [e.allDay ? 'All day' : `${tm(e.start)} – ${tm(e.end)}`, e.repeat ? '🔁 ' + EV_REP[e.repeat] : '', e.note].filter(Boolean).join(' · ') });
   // All-day events first, then the day in time order, then money, tasks and countdowns.
   for (const k in out) out[k].sort((a, b) => a.o - b.o || a.t - b.t);
   return out;
@@ -1940,7 +2071,7 @@ function calBody() {
   const sel = calView.sel, list = items[sel] || [], sd = parseKey(sel), diff = dayDiff(new Date(), sd);
   const label = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : sd.toLocaleDateString(undefined, { weekday: 'long' });
   const wx = dayWx(sel), pl = fromPlace();
-  const tap = x => x.type === 'shift' ? (x.id ? `data-a="editShift" data-id="${x.id}"` : '') : x.type === 'task' ? `data-a="editTask" data-id="${x.id}"` : x.type === 'bill' ? `data-a="editBill" data-id="${x.id}"`
+  const tap = x => x.type === 'event' ? (x.mine ? `data-a="editEvent" data-id="${x.id}"` : '') : x.type === 'shift' ? (x.id ? `data-a="editShift" data-id="${x.id}"` : '') : x.type === 'task' ? `data-a="editTask" data-id="${x.id}"` : x.type === 'bill' ? `data-a="editBill" data-id="${x.id}"`
     : x.type === 'cd' ? `data-a="editCountdown" data-id="${x.id}"` : x.type === 'pay' ? 'data-a="openPay"' : x.type === 'off' ? `data-a="undoCallOff" data-k="${x.k}"` : '';
   const row = x => { const a = tap(x), sub = x.type === 'shift' && pl.mins && x.start > now ? `Leave ${allPlaces().length > 1 ? (pl.id === 'home' ? 'home' : pl.name) + ' ' : ''}by ${tm(leaveAt(x.start))} · ${x.tail}` : x.sub;
     return `<div class="stock cal-row ${x.type === 'task' ? `p${x.prio}${x.done ? ' done' : ''}` : ''}" ${x.type === 'task' ? `data-tid="${x.id}"` : ''} ${a} ${a ? 'style="cursor:pointer"' : ''}>
@@ -1954,7 +2085,7 @@ function calBody() {
     <div class="cal-g" id="cal-g">${cells}</div>
     ${kinds.size ? `<div class="cal-key">${Object.keys(CAL_KEY).filter(t => kinds.has(t)).map(t => `<span><i class="d-${t}"></i>${CAL_KEY[t]}</span>`).join('')}</div>` : ''}
     <div class="cal-day"><div class="sec-head" style="margin-top:14px"><h2>${label} <span class="muted" style="font-weight:500;font-size:14px">${sd.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span></h2>
-      <span style="display:flex;gap:14px">${list.some(x => x.type === 'shift') ? `<button class="link-btn" data-a="callOffDay" data-k="${sel}">Called off</button>` : `<button class="link-btn" data-a="calAddShift">+ Shift</button>`}<button class="link-btn" data-a="calAddTask">+ Task</button></span></div>
+      <span style="display:flex;gap:14px">${list.some(x => x.type === 'shift') ? `<button class="link-btn" data-a="callOffDay" data-k="${sel}">Called off</button>` : `<button class="link-btn" data-a="calAddShift">+ Shift</button>`}<button class="link-btn" data-a="calAddEvent">+ Event</button><button class="link-btn" data-a="calAddTask">+ Task</button></span></div>
       ${wx ? `<div class="cal-wx">${wx}</div>` : ''}
       ${list.length ? `<div class="stock-list">${list.map(row).join('')}</div>`
       : `<div class="muted" style="padding:6px 0 4px">Nothing on this day${diff >= 0 ? ' — a day off 🏖️' : ''}.</div>`}</div>`;
@@ -2442,17 +2573,18 @@ function customizeSheet() {
 
 /* ---------- coming up: everything in your calendar that isn't work ---------- */
 function agendaCard() {
-  if (S.calUrl || CAL.url !== calSrc()) return '';
-  const now = Date.now(), seen = new Set(), rows = [];
-  for (const e of CAL.events || []) {
+  const now = Date.now(), seen = new Set(), rows = [], feed = !S.calUrl && CAL.url === calSrc(), day0 = parseKey(dkey()).getTime();
+  for (const e of eventOccs(day0, day0 + 45 * 864e5)) if (e.end >= now && !seen.has('mine' + e.id) && seen.add('mine' + e.id)) rows.push({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, icon: e.emoji || '📅', mine: e.id });
+  for (const e of feed ? CAL.events || [] : []) {
     if (e.cal === S.workCal || (e.end || e.start) < now) continue;
     const key = (e.title || '').toLowerCase().replace(/[^a-z0-9]/g, '') + dkey(new Date(e.start)); if (seen.has(key)) continue; seen.add(key);
     const t = `${e.title} ${e.cal}`.toLowerCase();
     rows.push({ ...e, icon: /pay\s*day/.test(t) ? '💵' : /birthday|bday/.test(t) ? '🎂' : /holiday/.test(t) ? '🎉' : '📅' });
   }
   if (!rows.length) return '';
+  rows.sort((a, b) => a.start - b.start);
   return `<section class="card" id="agenda">${secHead('📅 Coming up', `<button class="link-btn" data-a="openCal">Calendar ›</button>`)}
-    <div class="stock-list">${rows.slice(0, 6).map(e => { const n = dayDiff(new Date(), new Date(e.start)); return `<div class="stock">
+    <div class="stock-list">${rows.slice(0, 6).map(e => { const n = dayDiff(new Date(), new Date(e.start)); return `<div class="stock" ${e.mine ? `data-a="editEvent" data-id="${e.mine}" style="cursor:pointer"` : ''}>
       <span style="font-size:22px">${esc(e.icon)}</span><div><b style="font-size:15px">${esc(e.title)}</b><small>${new Date(e.start).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}${e.allDay || e.icon === '💵' ? '' : ' · ' + tm(e.start)}</small></div>
       <span class="pill ${n <= 1 ? 'live' : ''}">${n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `in ${n}d`}</span></div>`; }).join('')}</div>
   </section>`;
@@ -3322,6 +3454,24 @@ const A = {
   calToday: () => { calReset(); calRedraw(); },
   calAddShift: () => shiftSheet({ start: `${calView.sel}T09:00`, end: `${calView.sel}T17:00` }),
   calAddTask: () => taskSheet({ text: '', due: calView.sel, priority: 0, tag: '' }),
+  calAddEvent: () => eventSheet({ title: '', day: calView.sel, allDay: false, from: '18:00', to: '19:00', emoji: '📅', repeat: '', note: '' }),
+  editEvent: el => { const x = byId('events', el.dataset.id); if (x) eventSheet(x); },
+  deleteEvent: el => { removeWithUndo('events', el.dataset.id, 'Event'); render(); },
+  calSend: () => { hapt(); calSendSheet(); },
+  csGo: () => {
+    const items = calItems().filter(x => csSent()[x.uid] !== x.sig); if (!items.length) return;
+    const sent = csSent(), cut = Date.now() - 864e5; items.forEach(x => { sent[x.uid] = x.sig; });
+    try { localStorage.setItem(CS_KEY, JSON.stringify(sent)); } catch { }
+    hapt(); toast(`Sending ${items.length} to Apple Calendar…`); csRun(items.slice(0, 60)); setTimeout(calSendSheet, 600);
+  },
+  csTest: () => { const st = Date.now() + 36e5; hapt(); csRun([{ title: 'Dash test event', start: st, end: st + 30 * 6e4 }]); },
+  csReset: () => { try { localStorage.removeItem(CS_KEY); } catch { } hapt(); calSendSheet(); },
+  csFile: () => {
+    const items = calItems(); if (!items.length) return;
+    const a = document.createElement('a'); a.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(buildICS(items)); a.download = 'dash-calendar.ics';
+    document.body.appendChild(a); a.click(); a.remove(); toast('Calendar file ready');
+  },
+  wxView: el => { if (el.classList.contains('on')) return; try { localStorage.setItem('dash.wxv', el.dataset.v); } catch { } hapt(); refreshWeather(); },
   addPlace: () => placeSheet(),
   editPlace: el => placeSheet(allPlaces().find(x => x.id === el.dataset.id)),
   deletePlace: el => { const id = el.dataset.id; if (S.from === id) S.from = 'home'; closeSheet(); removeWithUndo('places', id, 'Place'); },
@@ -3552,6 +3702,13 @@ const FORMS = {
     S.spend = [...(S.spend || []).filter(x => x.ts > cutoff), { id: uid(), amt: +amt.toFixed(2), note, cat, ts: Date.now() }];
     save(); render(); toast(`Logged $${amt.toFixed(2)} · ${catIcon(cat)} ${cat}`);
   },
+  event: f => {
+    const d = Object.fromEntries(new FormData(f)), id = f.dataset.id, title = (d.title || '').trim(); if (!title || !d.day) return;
+    const allDay = !!d.allDay || !d.from, v = { title, day: d.day, allDay, from: allDay ? '' : d.from, to: allDay ? '' : d.to || '', repeat: EV_REP[d.repeat] ? d.repeat : '', note: (d.note || '').trim(), emoji: d.emoji || '📅' };
+    S.events = S.events || [];
+    if (id && byId('events', id)) Object.assign(byId('events', id), v); else S.events.push({ id: uid(), ...v });
+    save(); closeSheet(); calView.sel = d.day; calView.ym = d.day.slice(0, 7); render(); toast(id ? 'Event saved' : 'Event added');
+  },
   shift: f => {
     const d = Object.fromEntries(new FormData(f)), id = f.dataset.id;
     if (!d.day || !d.from || !d.to) return;
@@ -3633,6 +3790,7 @@ const INPUTS = {
   },
 };
 const CHANGES = {
+  csOpt: el => { try { localStorage.setItem('dash.calopts', JSON.stringify({ ...csOpts(), [el.dataset.k]: el.checked })); } catch { } calSendSheet(); },
   ntf: el => { S.notify = { ...S.notify, [el.dataset.k]: el.checked }; save(); },
   ntfTime: el => { if (el.value) { S.notify = { ...S.notify, [el.dataset.k]: el.value }; save(); } },
   ntfLead: el => { S.notify = { ...S.notify, lead: Math.max(0, Math.min(120, +el.value || 0)) }; save(); },

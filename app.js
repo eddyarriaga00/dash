@@ -1330,6 +1330,50 @@ function gamesSheet() {
     <button class="btn" style="width:100%;margin-top:12px" data-a="gameAdd">Add game</button>`, { onClose: () => { render(); loadGTA(); } });
 }
 
+/* ---------- 📌 Sticky note: one pinned note at the top of Today (S.sticky, synced) ---------- */
+function stickyCard() {
+  const t = S.sticky || '';
+  return `<section class="sticky ${t ? '' : 'empty'}" id="sticky"><span class="sticky-pin">📌</span><textarea data-input="sticky" rows="${Math.min(8, Math.max(1, t.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 32)), 0)))}" maxlength="400" placeholder="Pin a note: the one thing not to forget" aria-label="Sticky note">${esc(t)}</textarea>${t ? '<button class="sticky-x" data-a="stickyClear" aria-label="Clear note">✕</button>' : ''}</section>`;
+}
+const stickyFit = el => { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 220) + 'px'; };
+
+/* ---------- 🔳 QR maker: a link, some text, or Wi-Fi details as a code people can scan. Nothing here is saved. ---------- */
+let qrP = null;
+const loadQR = () => qrP || (qrP = new Promise((ok, bad) => {
+  const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+  sc.onload = ok; sc.onerror = () => { qrP = null; bad(new Error('load')); }; document.head.appendChild(sc);
+}));
+function qrCard() {
+  return `<section class="card" id="qr">${secHead('🔳 QR maker')}
+    <div class="btn-row" style="margin-top:0"><button class="btn secondary" data-a="qrOpen" data-v="link">🔗 Link or text</button><button class="btn secondary" data-a="qrOpen" data-v="wifi">📶 Wi-Fi</button></div>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">Make a code friends can scan to open a link or join your Wi-Fi.</p></section>`;
+}
+function qrSheet(mode) {
+  openSheet(`<div class="sheet-head"><div class="sheet-title" style="margin:0">${mode === 'wifi' ? 'Wi-Fi QR code' : 'QR code'}</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    ${mode === 'wifi' ? `<label class="label" style="margin-top:0">Network name</label><input class="input" id="qr-ssid" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your Wi-Fi name">
+      <label class="label">Wi-Fi password</label><input class="input" id="qr-pass" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Leave blank for an open network">
+      <p class="muted" style="font-size:12.5px;margin:8px 0 0">Stays on this screen only. Dash doesn’t save or sync it.</p>`
+    : `<textarea class="input" id="qr-text" rows="3" autocapitalize="off" spellcheck="false" placeholder="Paste a link or type anything"></textarea>`}
+    <div id="qr-out" class="qr-out"><span class="muted">${mode === 'wifi' ? 'Type the network name to make the code.' : 'Type or paste something to make the code.'}</span></div>`, {
+    onMount: sh => {
+      const draw = async () => {
+        const out = $('#qr-out', sh); if (!out) return;
+        const q = v => String(v).replace(/([\\;,:"])/g, '\\$1');
+        let text = '';
+        if (mode === 'wifi') { const ssid = $('#qr-ssid', sh).value.trim(), pw = $('#qr-pass', sh).value; if (ssid) text = `WIFI:T:${pw ? 'WPA' : 'nopass'};S:${q(ssid)};${pw ? `P:${q(pw)};` : ''};`; }
+        else text = $('#qr-text', sh).value.trim();
+        if (!text) { out.innerHTML = `<span class="muted">${mode === 'wifi' ? 'Type the network name to make the code.' : 'Type or paste something to make the code.'}</span>`; return; }
+        try {
+          await loadQR();
+          const qr = qrcode(0, 'M'); qr.addData(text, 'Byte'); qr.make();
+          out.innerHTML = `<div class="qr-box">${qr.createSvgTag({ cellSize: 6, margin: 3, scalable: true })}</div><small class="muted">${mode === 'wifi' ? 'Point a phone camera at this to join.' : 'Point a phone camera at this to open it.'}</small>`;
+        } catch { out.innerHTML = '<span class="muted">Couldn’t make the code. That may be too much text, or you’re offline.</span>'; }
+      };
+      let t; sh.addEventListener('input', () => { clearTimeout(t); t = setTimeout(draw, 250); });
+    },
+  });
+}
+
 /* ---------- 📺 Next episodes for the shows you watch (TVmaze, no key) ---------- */
 let TV = {};
 async function loadTV(force) {
@@ -2386,6 +2430,8 @@ function viewHome() {
     stream: () => streamCard(),
     trailers: () => trailersCard(),
     apple: () => appleCard(),
+    sticky: () => stickyCard(),
+    qr: () => qrCard(),
     meal: () => mealCard(),
     wxalert: () => alertCard(),
     ufc: () => ufcCard(),
@@ -2536,10 +2582,10 @@ function searchResults(q) {
 }
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
-const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 Game news', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', trailers: '🎞️ New trailers', apple: '🍎 Apple software & news', meal: '🍽️ Dinner idea', wxalert: '⚠️ Severe weather alerts', ufc: '🥊 UFC', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
+const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 Game news', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', trailers: '🎞️ New trailers', apple: '🍎 Apple software & news', sticky: '📌 Sticky note', qr: '🔳 QR maker', meal: '🍽️ Dinner idea', wxalert: '⚠️ Severe weather alerts', ufc: '🥊 UFC', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
   moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
-const SECTIONS = [['top', '', ['routine', 'wxalert', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
-  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'trailers', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'meal', 'tools', 'countdowns']], ['gta', 'Game news', ['gta']]];
+const SECTIONS = [['top', '', ['sticky', 'routine', 'wxalert', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
+  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'trailers', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'meal', 'qr', 'tools', 'countdowns']], ['gta', 'Game news', ['gta']]];
 // Pay, spending, bills and stocks live in the Money tab, so home shows a one-card summary by default.
 const LAYOUT_DEFAULT = () => ({ v: 2, sections: [], hidden: ['pay', 'spend', 'bills', 'stocks'], collapsed: [] });
 function layout() { if (!S.layout || S.layout.v !== 2) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); } return S.layout; }
@@ -3493,6 +3539,8 @@ const A = {
   svMode: el => { if (el.classList.contains('on')) return; lset('dash.svm', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); },
   svPick: el => { if (el.classList.contains('on')) return; lset('dash.svc', el.dataset.v); hapt(); const c = $('#stream'); if (c) c.outerHTML = streamCard(); loadStream(); },
   svEdit: () => { hapt(); svcSheet(); },
+  stickyClear: () => { S.sticky = ''; save(); hapt(); const c = $('#sticky'); if (c) c.outerHTML = stickyCard(); },
+  qrOpen: el => { hapt(); qrSheet(el.dataset.v); },
   aplView: el => { if (el.classList.contains('on')) return; lset('dash.apv', el.dataset.v); hapt(); const c = $('#apple'); if (c) c.outerHTML = appleCard(); loadAppleNews(); },
   mealNew: async el => { hapt(); el.disabled = true; await loadMeal(true); },
   mealOpen: () => { hapt(); mealSheet(); },
@@ -3780,6 +3828,7 @@ const FORMS = {
 };
 
 const INPUTS = {
+  sticky: el => { S.sticky = el.value.slice(0, 400); stickyFit(el); const c = el.closest('.sticky'); if (c) c.classList.toggle('empty', !S.sticky.trim()); clearTimeout(INPUTS.stT); INPUTS.stT = setTimeout(save, 500); },
   globalSearch: el => { const box = $('#gs'); if (box) box.innerHTML = searchResults(el.value); },
   intention: el => { S.intention = { date: dkey(), text: el.value }; save(); },
   noteSearch: el => { noteQuery = el.value; $('#notes-list').innerHTML = notesList(); },

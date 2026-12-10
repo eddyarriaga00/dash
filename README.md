@@ -56,7 +56,6 @@ python3 -m http.server 8787
 - **Apple news for work:** Apple Newsroom, MacRumors, 9to5Mac and AppleInsider, tagged as update, issue, product, store or rumor, with a For work filter.
 - **Sticky note:** one pinned note at the top of Today.
 - **QR maker:** a link, text or Wi-Fi details as a scannable code (made on the device, nothing saved).
-- **Dinner idea:** a random meal with ingredients and steps (TheMealDB).
 - **Your own events:** add anything to the calendar (one-off or repeating), not just shifts.
 - **Send to Apple Calendar:** hands new shifts and events to a one-time Apple Shortcut, or downloads a calendar file.
 - **Weather:** plain-language tips (rain timing, what to wear, the weather when you leave for work), air quality, and an hourly / 7-day switch.

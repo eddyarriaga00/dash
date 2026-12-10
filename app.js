@@ -2427,11 +2427,14 @@ function viewHome() {
     routine: () => routineCard(),
     work: () => (drawn.work = workCard()),
     week: () => weekCard() || '<span id="week" hidden></span>',
-    pay: () => payCard(),
+    pay: () => payOrSetup(),
+    paychecks: () => paychecksCard(),
+    budget: () => budgetCard(),
+    monthSpend: () => monthSpendCard(),
     agenda: () => agendaCard(),
     spend: () => spendCard(),
     mood: () => moodCard(),
-    bills: () => billsCard(),
+    bills: () => billsOrSetup(),
     nba: () => nbaCard(),
     anime: () => animeCard(),
     stocks: () => stocksCard(),
@@ -2562,21 +2565,24 @@ function freshen() {
 setInterval(freshen, 20e3);
 
 /* ---------- money tab: pay, spending, bills and stocks in one place ---------- */
-function viewMoney() {
-  const checks = S.rate ? paychecks(Date.now(), 3).filter(c => c.h) : [], d = new Date(), ms = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-  const list = [...(S.spend || [])].filter(x => x.ts >= ms).sort((a, b) => b.ts - a.ts), fmt = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  return `
-  <header class="page-head"><h1>Money</h1><div class="spacer"></div><button class="icon-btn" data-a="goSettings" aria-label="Settings">${I.gear}</button></header>
-  ${S.rate ? payCard() : `<section class="card">${secHead('💵 Pay estimate')}<div class="muted" style="margin-bottom:12px">Add your hourly pay to see what each week and paycheck comes to.</div><button class="btn" data-a="goSettings">Set it up</button></section>`}
-  ${checks.length ? `<section class="card">${secHead('Next paychecks', `<button class="link-btn" data-a="openPay">Calendar</button>`)}<div class="stock-list">${checks.map(c => `<div class="stock"><span style="font-size:22px">💵</span>
+// The Money cards live in Home's Money tab (there used to be a separate Money page in the bottom bar).
+function payOrSetup() {
+  return `${S.rate ? payCard() : `<section class="card">${secHead('💵 Pay estimate')}<div class="muted" style="margin-bottom:12px">Add your hourly pay to see what each week and paycheck comes to.</div><button class="btn" data-a="goSettings">Set it up</button></section>`}`;
+}
+function paychecksCard() {
+  const checks = S.rate ? paychecks(Date.now(), 3).filter(c => c.h) : [], fmt = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `${checks.length ? `<section class="card">${secHead('Next paychecks', `<button class="link-btn" data-a="openPay">Calendar</button>`)}<div class="stock-list">${checks.map(c => `<div class="stock"><span style="font-size:22px">💵</span>
     <div><b style="font-size:15px">${c.date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</b><small>${fmt(c.from)} – ${fmt(c.to)} · ${+c.h.toFixed(1)}h</small></div>
-    <div class="px"><b>${money(c.gross)}</b>${S.taxPct ? `<small>~${money(takeHome(c.gross))} net</small>` : ''}</div></div>`).join('')}</div></section>` : ''}
-  ${spendCard()}
-  ${budgetCard()}
-  ${list.length > 3 ? `<section class="card">${secHead(d.toLocaleDateString(undefined, { month: 'long' }) + ' spending', `<span class="muted" style="font-size:14px;font-weight:650">${money(list.reduce((t, x) => t + x.amt, 0))}</span>`)}
-    <div class="shift-list" style="margin:0">${list.slice(0, 30).map(x => `<div class="shift-row" data-a="delSpend" data-id="${x.id}" style="cursor:pointer;grid-template-columns:1fr auto auto"><b>${catIcon(x.cat || guessCat(x.note))} ${esc(x.note || 'Expense')}</b><span class="muted" style="font-size:13px">${fmt(x.ts)}</span><span>$${(+x.amt).toFixed(2)}</span></div>`).join('')}</div></section>` : ''}
-  ${billsCard() || `<section class="card">${secHead('🧾 Bills', `<button class="link-btn" data-a="addBill">Add</button>`)}<div class="muted">Add rent, phone or subscriptions and Dash tracks what’s due next.</div></section>`}
-  ${stocksCard()}`;
+    <div class="px"><b>${money(c.gross)}</b>${S.taxPct ? `<small>~${money(takeHome(c.gross))} net</small>` : ''}</div></div>`).join('')}</div></section>` : ''}`;
+}
+function monthSpendCard() {
+  const d = new Date(), ms = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  const list = [...(S.spend || [])].filter(x => x.ts >= ms).sort((a, b) => b.ts - a.ts);
+  return `${list.length > 3 ? `<section class="card">${secHead(d.toLocaleDateString(undefined, { month: 'long' }) + ' spending', `<span class="muted" style="font-size:14px;font-weight:650">${money(list.reduce((t, x) => t + x.amt, 0))}</span>`)}
+    <div class="shift-list" style="margin:0">${list.slice(0, 30).map(x => `<div class="shift-row" data-a="delSpend" data-id="${x.id}" style="cursor:pointer;grid-template-columns:1fr auto auto"><b>${catIcon(x.cat || guessCat(x.note))} ${esc(x.note || 'Expense')}</b><span class="muted" style="font-size:13px">${fmt(x.ts)}</span><span>$${(+x.amt).toFixed(2)}</span></div>`).join('')}</div></section>` : ''}`;
+}
+function billsOrSetup() {
+  return `${billsCard() || `<section class="card">${secHead('🧾 Bills', `<button class="link-btn" data-a="addBill">Add</button>`)}<div class="muted">Add rent, phone or subscriptions and Dash tracks what’s due next.</div></section>`}`;
 }
 
 /* ---------- search everything ---------- */
@@ -2599,12 +2605,18 @@ function searchResults(q) {
 
 /* ---------- home layout: sections you can collapse, reorder, and hide cards in ---------- */
 const CARD_LABEL = { routine: '🌅 Morning & night routine', weather: '🌤️ Weather', work: '💼 Shifts', week: '🗓️ Calendar', today: '🎯 Today progress', tasks: '✅ Up next', portfolio: '🤖 StockBot portfolio', spotify: '🎧 Spotify', sleep: '😴 Sleep', releases: '🍿 Coming soon', gta: '🎮 Game news', fortnite: '🛒 Fortnite shop', free: '🎁 Free games', stream: '📡 Streaming', trailers: '🎞️ New trailers', apple: '🍎 Apple software & news', sticky: '📌 Sticky note', qr: '🔳 QR maker', wxalert: '⚠️ Severe weather alerts', ufc: '🥊 UFC', movies: '🎬 Movies', tv: '📺 Next episodes', habits: '🔥 Habits', agenda: '📅 Coming up', mood: '🙂 Mood',
-  moneySum: '💳 Money summary', pay: '💵 Pay estimate', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
+  moneySum: '💳 Money summary', pay: '💵 Pay estimate', paychecks: '📅 Next paychecks', budget: '🎯 Budget', monthSpend: '🧾 This month’s spending', spend: '💸 Spending', bills: '🧾 Bills', stocks: '📈 Watchlist', nba: '🏀 Scores (NBA / NFL)', anime: '📺 Anime', links: '🔗 Quick links', tools: '⏱️ Focus & water', countdowns: '⏳ Countdowns' };
 const SECTIONS = [['top', '', ['sticky', 'routine', 'wxalert', 'weather']], ['work', 'Work & sleep', ['work', 'sleep', 'week']], ['today', 'Today', ['today', 'tasks', 'habits', 'agenda', 'mood']],
-  ['money', 'Money', ['moneySum', 'pay', 'spend', 'bills', 'portfolio', 'stocks']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'trailers', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'qr', 'tools', 'countdowns']], ['gta', 'Game news', ['gta']]];
-// Pay, spending, bills and stocks live in the Money tab, so home shows a one-card summary by default.
-const LAYOUT_DEFAULT = () => ({ v: 2, sections: [], hidden: ['pay', 'spend', 'bills', 'stocks'], collapsed: [] });
-function layout() { if (!S.layout || S.layout.v !== 2) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); } return S.layout; }
+  ['money', 'Money', ['pay', 'paychecks', 'spend', 'budget', 'monthSpend', 'bills', 'stocks', 'portfolio', 'moneySum']], ['fun', 'For fun', ['nba', 'ufc', 'movies', 'trailers', 'stream', 'tv', 'fortnite', 'free', 'anime', 'spotify', 'releases']], ['tools', 'Tools', ['links', 'apple', 'qr', 'tools', 'countdowns']], ['gta', 'Game news', ['gta']]];
+// Home's Money tab holds all the money cards; the one-line summary is off by default since the full cards are right there.
+const LAYOUT_DEFAULT = () => ({ v: 3, sections: [], hidden: ['moneySum'], collapsed: [] });
+function layout() {
+  if (S.layout && S.layout.v === 2) { // the Money page moved into home: show its cards, keep everything else you set
+    S.layout = { ...S.layout, v: 3, hidden: [...S.layout.hidden.filter(c => !['pay', 'spend', 'bills', 'stocks'].includes(c)), 'moneySum'] }; resnap('layout');
+  }
+  if (!S.layout || S.layout.v !== 3) { S.layout = LAYOUT_DEFAULT(); resnap('layout'); }
+  return S.layout;
+}
 function sectionOrder() {
   const ids = SECTIONS.map(x => x[0]), saved = (layout().sections || []).filter(id => ids.includes(id));
   return [...saved, ...ids.filter(id => !saved.includes(id))].map(id => SECTIONS.find(x => x[0] === id));
@@ -3010,7 +3022,7 @@ function viewSettings() {
 /* =========================================================
    RENDER / NAV
    ========================================================= */
-const VIEWS = { home: viewHome, tasks: viewTasks, habits: viewHabits, money: viewMoney, notes: viewNotes, settings: viewSettings };
+const VIEWS = { home: viewHome, tasks: viewTasks, habits: viewHabits, notes: viewNotes, settings: viewSettings };
 const SET_ICON = { 'Notifications': '🔔', 'Account': '👤', 'Cloud sync': '☁️', 'Profile': '👋', 'Appearance': '🎨', 'Home screen': '🏠', 'Home widgets': '🧩', 'Spotify': '🎧', 'Work schedule': '💼', 'Work & pay': '💵',
   'Bills': '🧾', 'Weather': '🌤️', 'Focus & water': '⏱️', 'Quick links': '🔗', 'Countdowns': '⏳', 'Your data': '📦' };
 const setOpen = new Set();
@@ -3091,9 +3103,10 @@ function renderTabs() {
   const tab = (k, label, icon, badge = 0) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-a="tab" data-tab="${k}" aria-label="${label}">${icon}<span>${label}</span>${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
   $('#tabs').innerHTML = tab('home', 'Home', I.home) + tab('tasks', 'Tasks', I.tasks, due) +
     `<button class="fab" data-a="quickAdd" aria-label="Quick add">${I.plus}</button>` +
-    tab('habits', 'Habits', I.flame) + tab('money', 'Money', I.card) + tab('notes', 'Notes', I.note);
+    tab('habits', 'Habits', I.flame) + tab('notes', 'Notes', I.note);
 }
 function go(tab) {
+  if (tab === 'money') { setHomeTab('money'); if (S.tab === 'home') { render(); return scrollTo({ top: 0, behavior: 'smooth' }); } tab = 'home'; }
   if (S.tab === tab) return scrollTo({ top: 0, behavior: 'smooth' });
   S.tab = tab; persist(); render('tab');
 }
@@ -3939,6 +3952,7 @@ setInterval(() => document.visibilityState === 'visible' && (syncNow(), loadWidg
    BOOT
    ========================================================= */
 if (S.tab === 'settings') S.tab = 'home';
+if (S.tab === 'money') { S.tab = 'home'; setHomeTab('money'); }
 if (S.focus.running && focusLeft() <= 0) focusComplete(true);
 applyTheme();
 logShifts();

@@ -53,6 +53,7 @@ python3 -m http.server 8787
 - **New trailers:** the newest movie and show trailers, tap to watch.
 - **Game news:** the GTA 6 card now follows any game you add.
 - **Apple software:** current iOS, iPadOS and macOS versions plus Apple's newest releases (ipsw.me, Apple's release feed). A News switch shows headlines from MacRumors and 9to5Mac.
+- **Apple news for work:** Apple Newsroom, MacRumors, 9to5Mac and AppleInsider, tagged as update, issue, product, store or rumor, with a For work filter.
 - **Sticky note:** one pinned note at the top of Today.
 - **QR maker:** a link, text or Wi-Fi details as a scannable code (made on the device, nothing saved).
 - **Dinner idea:** a random meal with ingredients and steps (TheMealDB).

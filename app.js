@@ -1172,29 +1172,79 @@ async function loadApple(force) {
   const el = $('#apple'); if (el) el.outerHTML = appleCard();
   loadAppleNews(force);
 }
-// Apple headlines from MacRumors and 9to5Mac, newest first. Only fetched when the News side is showing.
+// Apple news sorted for work: Apple's own Newsroom plus MacRumors, 9to5Mac and AppleInsider, each story tagged by what it means
+// at the store (software update, known issue, new product, store and AppleCare, or just a rumor). Only fetched when News is showing.
+const AN_CATS = { work: '🧑‍💼 For work', issue: '⚠️ Issues', update: '⬇️ Updates', product: '📦 Products', store: '🏬 Store', official: ' Apple', rumor: '💭 Rumors', all: 'All' };
+const AN_TAG = { issue: 'Issue', update: 'Update', product: 'Product', store: 'Store', rumor: 'Rumor', other: 'News' };
+function anCat(t, off) {
+  if (!off && /\b(rumou?rs?|reportedly|leak(s|ed)?|gurman|kuo|tipped|said to|expected to|in the works|could (get|feature|launch|come)|may (get|launch|come)|next year|202[7-9]\b|iphone (1[89]|20)\b|ios 2[89]\b)/i.test(t)) return 'rumor';
+  if (/\b(bugs?|issues?|problems?|glitch\w*|battery drain|draining|recall\w*|service program|repair program|outage|is down|not working|crash\w*|warning|vulnerab\w*|security (update|flaw|fix)|exploit\w*|zero-day)\b/i.test(t)) return 'issue';
+  if (/\b(i(pad)?os|macos|watchos|tvos|visionos|homepod software)\s*\d|\b(software )?updates?\b|\bbeta\b|release candidate|\bfix(es|ed)?\b|\bpatch(es|ed)?\b/i.test(t)) return 'update';
+  if (/\b(apple stores?|retail|genius|applecare\+?|trade-?in|today at apple|apple card|apple pay|financing|return policy|store (opening|closing)|opens? (a |its )?(new )?store|apple (back to school|gift card))\b/i.test(t)) return 'store';
+  if (/\b(iphone|ipad|macbook|imac|mac (mini|studio|pro)|\bmac\b|apple watch|airpods|vision pro|homepod|airtag|apple tv 4k|apple pencil|magic (keyboard|mouse|trackpad)|beats)\b/i.test(t)) return 'product';
+  return 'other';
+}
+const anView = () => lget('dash.anf', 'work');
+// "For work" puts what customers are likely to bring in first (known issues, updates, Apple's own news, store and AppleCare changes),
+// then product stories, with each day of age costing a little so it stays fresh.
+const AN_W = { issue: 3, update: 2.5, store: 2, product: 1 };
+const anScore = x => (x.off ? 3 : AN_W[x.cat] || 0) - (Date.now() - x.at) / 864e5 * 0.6;
+const anPick = (list, v) => v === 'work' ? list.filter(x => x.off || AN_W[x.cat]).sort((a, b) => anScore(b) - anScore(a))
+  : list.filter(x => v === 'all' ? true : v === 'official' ? x.off : x.cat === v);
 async function loadAppleNews(force) {
   if (!APL || lget('dash.apv', 'sw') !== 'news') return;
-  const txt = t => String(t || '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&#8217;|&#8216;/g, '’').replace(/&quot;|&#8220;|&#8221;/g, '"').replace(/&#8211;|&#8212;/g, '–');
-  const v = await cached('apl.news', force ? 0 : 30 * 6e4, async () => {
-    const got = await Promise.allSettled([['MacRumors', 'https://feeds.macrumors.com/MacRumors-All'], ['9to5Mac', 'https://9to5mac.com/feed/']].map(async ([src, u]) => {
+  const txt = t => String(t || '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&#8217;|&#8216;|&rsquo;|&lsquo;/g, '’').replace(/&quot;|&#8220;|&#8221;|&ldquo;|&rdquo;/g, '"').replace(/&#8211;|&#8212;|&ndash;|&mdash;/g, '–').replace(/&nbsp;|&#160;/g, ' ').replace(/&#8230;|&hellip;/g, '…').replace(/\s+/g, ' ').trim();
+  const v = await cached('apl.news2', force ? 0 : 30 * 6e4, async () => {
+    // Each feed only gives 10 stories, so topic feeds and Bing News searches fill in updates, known issues, AppleCare and the stores.
+    const bing = q => `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss&qft=${encodeURIComponent('sortbydate="1"')}`;
+    const got = await Promise.allSettled([['Apple', 'https://www.apple.com/newsroom/rss-feed.rss'], ['MacRumors', 'https://feeds.macrumors.com/MacRumors-All'], ['9to5Mac', 'https://9to5mac.com/feed/'], ['AppleInsider', 'https://appleinsider.com/rss/news/'],
+      ['9to5Mac', 'https://9to5mac.com/guides/ios/feed/'], ['9to5Mac', 'https://9to5mac.com/guides/iphone/feed/'], ['9to5Mac', 'https://9to5mac.com/guides/applecare/feed/'],
+      ['', bing('iOS bug')], ['', bing('iOS update fixes')], ['', bing('"Apple Store"'), /\b(Apple Stores?|Apple retail|Genius Bar|AppleCare)\b/]].map(async ([src0, u, must]) => {
       const j = await (await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(u))).json(); if (j.status !== 'ok') throw new Error('bad');
-      return j.items.filter(i => /^https:\/\//.test(i.link || '')).map(i => ({ t: txt(i.title), url: i.link, src, at: Date.parse(String(i.pubDate).replace(' ', 'T') + 'Z') }));
+      return j.items.map(i => { if (src0) return i; let link = i.link || ''; try { link = new URL(link).searchParams.get('url') || link; } catch { } return { ...i, link }; }).filter(i => /^https:\/\//.test(i.link || '') && (!must || must.test(i.title || ''))).slice(0, src0 ? 20 : 5).map(i => {
+        let src = src0; if (!src) try { src = new URL(i.link).hostname.replace(/^(www|news)\./, ''); } catch { src = 'News'; }
+        const t = txt(i.title), d = txt(i.description).replace(/\s*(Read more|Continue reading|The post .*)$/i, '').slice(0, 220), off = src === 'Apple';
+        return { t, d, url: i.link, src, off, cat: anCat(t + (off ? '' : ' '), off), at: Date.parse(String(i.pubDate).replace(' ', 'T') + 'Z') };
+      });
     }));
-    const all = got.flatMap(r => r.status === 'fulfilled' ? r.value : []); if (!all.length) throw new Error('none');
-    const seen = new Set();
-    return all.filter(x => x.at && !/\b(deals?|save \$|discount|sale|sponsored|giveaway)\b/i.test(x.t)).sort((a, b) => b.at - a.at).filter(x => { const k = x.t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').slice(0, 40); return !seen.has(k) && seen.add(k); }).slice(0, 12);
+    // Search results drift to Android, Windows and the like: keep only stories that are about Apple.
+    const apple = /\b(apple|iphones?|ipads?|macs?|macbooks?|imac|i(pad)?os|macos|watchos|tvos|visionos|airpods|vision pro|homepod|airtag|icloud|siri|facetime|imessage|carplay|face id|touch id|applecare\+?)\b/i, notApple = /\b(android|windows|google|samsung|galaxy|pixel|fitbit|arcade)\b/i;
+    const all = got.flatMap(r => r.status === 'fulfilled' ? r.value : []).filter(x => x.off || (apple.test(x.t) && !notApple.test(x.t))); if (!all.length) throw new Error('none');
+    const seen = new Set(), wk = Date.now() - 10 * 864e5, mo = Date.now() - 30 * 864e5;
+    return all.filter(x => x.at > (x.cat === 'store' || x.cat === 'issue' ? mo : wk) && !/\b(deals?|save \$|\$\d+ off|discount|sale|sponsored|giveaway|record[- ]low|best .* to buy|gift guide)\b/i.test(x.t))
+      .sort((a, b) => b.at - a.at).filter(x => { const k = x.t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').slice(0, 40); return !seen.has(k) && seen.add(k); })
+      .filter((x, i, l) => x.off || l.slice(0, i).filter(y => !y.off).length < 54);
   });
   APL.news = v || APL.news || [];
   const el = $('#apple'); if (el) el.outerHTML = appleCard();
+}
+const anAge = t => { const m = Math.max(1, Math.round((Date.now() - t) / 6e4)); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+const anRow = (x, long) => `<a class="mvr an-r" href="${esc(x.url)}" target="_blank" rel="noopener"><span class="mv-t"><b class="wrap2">${esc(x.t)}</b>${long && x.d ? `<span class="an-d">${esc(x.d)}</span>` : ''}<small>${x.off ? '<i class="an-tag off">Official</i>' : `<i class="an-tag ${x.cat}">${AN_TAG[x.cat]}</i>`}${esc(x.src === 'Apple' ? 'Apple Newsroom' : x.src)} · ${anAge(x.at)}</small></span></a>`;
+const anChips = (v, list) => `<div class="chip-row an-chips">${Object.entries(AN_CATS).map(([k, n]) => { const c = anPick(list, k).length; return k !== 'all' && k !== 'work' && !c ? '' : `<button class="habit-chip ${v === k ? 'on' : ''}" data-a="anFilter" data-v="${k}">${n}${k === 'all' || k === 'work' ? '' : ` <small>${c}</small>`}</button>`; }).join('')}</div>`;
+// "Before your 2 PM shift" when a shift starts in the next 18 hours, so the list reads as a quick brief.
+function anShiftNote() {
+  const now = Date.now(), sh = shifts().find(x => !x.allDay && x.end > now && x.start - now < 18 * 36e5);
+  if (!sh) return '';
+  return `<div class="an-brief">🧑‍💼 ${sh.start <= now ? 'On shift now' : `Before your ${tm(new Date(sh.start))} shift`}: what customers may ask about</div>`;
+}
+function appleNewsSheet() {
+  const draw = () => { const v = anView(), list = anPick(APL.news || [], v);
+    return `<div class="sheet-head"><div class="sheet-title" style="margin:0">Apple news</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
+    ${anChips(v, APL.news || [])}<p class="muted an-help">${v === 'rumor' ? 'Rumors aren’t confirmed by Apple. Good to know, not to promise customers.' : v === 'work' ? 'Updates, known issues, products, store and AppleCare news, and everything from Apple. Rumors are left out.' : v === 'official' ? 'Straight from Apple Newsroom.' : ''}</p>
+    <div id="an-list">${list.length ? list.map(x => anRow(x, true)).join('') : '<div class="muted">Nothing here from the last 10 days.</div>'}</div>`; };
+  APL._anSheet = draw;
+  openSheet(`<div id="an-sheet">${draw()}</div>`, { full: true, onClose: () => { APL._anSheet = null; } });
 }
 function appleCard() {
   const view = lget('dash.apv', 'sw');
   const head = secHead(view === 'news' ? '🍎 Apple news' : '🍎 Apple software', `<span class="lg-sw">${[['sw', 'Software'], ['news', 'News']].map(([k, n]) => `<button class="${view === k ? 'on' : ''}" data-a="aplView" data-v="${k}">${n}</button>`).join('')}</span>`);
   if (view === 'news' && APL) {
-    const age = t => { const m = Math.max(1, Math.round((Date.now() - t) / 6e4)); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
-    return `<section class="card" id="apple">${head}${!APL.news ? '<div class="skel" style="height:44px;margin:4px 0"></div>'.repeat(4) : !APL.news.length ? '<div class="muted">Couldn’t load Apple news right now.</div>'
-      : APL.news.slice(0, 6).map(x => `<a class="mvr" href="${esc(x.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><span class="mv-t"><b class="wrap2">${esc(x.t)}</b><small>${x.src} · ${age(x.at)}</small></span></a>`).join('')}</section>`;
+    if (!APL.news) return `<section class="card" id="apple">${head}${'<div class="skel" style="height:44px;margin:4px 0"></div>'.repeat(4)}</section>`;
+    if (!APL.news.length) return `<section class="card" id="apple">${head}<div class="muted">Couldn’t load Apple news right now.</div></section>`;
+    const v = anView(), list = anPick(APL.news, v);
+    return `<section class="card" id="apple">${head}${anChips(v, APL.news)}${v === 'work' ? anShiftNote() : ''}
+      ${list.length ? list.slice(0, 5).map(x => anRow(x)).join('') : '<div class="muted" style="padding:6px 0">Nothing here from the last 10 days.</div>'}
+      ${list.length > 5 ? `<button class="sv-src an-more" data-a="anAll">See all ${list.length} ›</button>` : ''}</section>`;
   }
   if (!APL) return `<section class="card" id="apple">${head}<div class="apl-row">${'<div class="skel" style="height:64px;border-radius:14px"></div>'.repeat(3)}</div></section>`;
   const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), fresh = t => Date.now() - Date.parse(t) < 7 * 864e5;
@@ -3541,6 +3591,10 @@ const A = {
   svEdit: () => { hapt(); svcSheet(); },
   stickyClear: () => { S.sticky = ''; save(); hapt(); const c = $('#sticky'); if (c) c.outerHTML = stickyCard(); },
   qrOpen: el => { hapt(); qrSheet(el.dataset.v); },
+  anFilter: el => { lset('dash.anf', el.dataset.v); hapt(); const c = $('#apple'); if (c) c.outerHTML = appleCard();
+    const box = $('#an-sheet'); if (box && APL._anSheet) box.innerHTML = APL._anSheet();
+    $$('.an-chips .habit-chip.on').forEach(b => { const row = b.parentElement; row.scrollLeft = b.offsetLeft - (row.clientWidth - b.offsetWidth) / 2; }); },
+  anAll: () => { hapt(); appleNewsSheet(); },
   aplView: el => { if (el.classList.contains('on')) return; lset('dash.apv', el.dataset.v); hapt(); const c = $('#apple'); if (c) c.outerHTML = appleCard(); loadAppleNews(); },
   mealNew: async el => { hapt(); el.disabled = true; await loadMeal(true); },
   mealOpen: () => { hapt(); mealSheet(); },

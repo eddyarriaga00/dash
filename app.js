@@ -1174,7 +1174,7 @@ async function loadApple(force) {
 }
 // Apple news sorted for work: Apple's own Newsroom plus MacRumors, 9to5Mac and AppleInsider, each story tagged by what it means
 // at the store (software update, known issue, new product, store and AppleCare, or just a rumor). Only fetched when News is showing.
-const AN_CATS = { work: '🧑‍💼 For work', issue: '⚠️ Issues', update: '⬇️ Updates', product: '📦 Products', store: '🏬 Store', official: ' Apple', rumor: '💭 Rumors', all: 'All' };
+const AN_CATS = { work: '🧑‍💼 For work', issue: '⚠️ Issues', update: '⬇️ Updates', product: '📦 Products', store: '🏬 Store', official: ' Apple', all: 'All' };
 const AN_TAG = { issue: 'Issue', update: 'Update', product: 'Product', store: 'Store', rumor: 'Rumor', other: 'News' };
 function anCat(t, off) {
   if (!off && /\b(rumou?rs?|reportedly|leak(s|ed)?|gurman|kuo|tipped|said to|expected to|in the works|could (get|feature|launch|come)|may (get|launch|come)|next year|202[7-9]\b|iphone (1[89]|20)\b|ios 2[89]\b)/i.test(t)) return 'rumor';
@@ -1184,42 +1184,50 @@ function anCat(t, off) {
   if (/\b(iphone|ipad|macbook|imac|mac (mini|studio|pro)|\bmac\b|apple watch|airpods|vision pro|homepod|airtag|apple tv 4k|apple pencil|magic (keyboard|mouse|trackpad)|beats)\b/i.test(t)) return 'product';
   return 'other';
 }
-const anView = () => lget('dash.anf', 'work');
+const AN_SKIP = /\b(rumou?rs?|reportedly|reports?|leak(s|ed)?|gurman|kuo|analysts?|tipped|said to|expected|could|might|may (launch|get|come|arrive|be)|what to expect|here[’']s when|next year|in the works|concept|renders?|wish ?list|poll|opinion|editorial|podcast|episode|i[’']ve|i tried|i love|i switched|my favorite|you should|should you|tips and tricks|wallpapers?|auction|vintage|top \d+|\d+ (things|reasons|ways|features|apps)|best (apps|cases|accessories|gifts)|deals?|sale|discount|record[- ]low|giveaway|sponsored|gift guide|% off|hands-on|how to|how-to|explained|most downloaded|rankings?|patents?|reviews?|reviewed|do-it-all|integration|new (?:[\w’']+ ){0,2}app|app for|gains a new app|tease|trailer|season|episode|movie|film|betas?|release candidate|rc)\b/i;
+const anView = () => { const v = lget('dash.anf', 'work'); return AN_CATS[v] ? v : 'work'; };
 // "For work" puts what customers are likely to bring in first (known issues, updates, Apple's own news, store and AppleCare changes),
 // then product stories, with each day of age costing a little so it stays fresh.
 const AN_W = { issue: 3, update: 2.5, store: 2, product: 1 };
-const anScore = x => (x.off ? 3 : AN_W[x.cat] || 0) - (Date.now() - x.at) / 864e5 * 0.6;
+const anScore = x => (x.off ? (x.cat === 'other' ? 1.5 : 3) : AN_W[x.cat] || 0) - (Date.now() - x.at) / 864e5 * 0.6;
 const anPick = (list, v) => v === 'work' ? list.filter(x => x.off || AN_W[x.cat]).sort((a, b) => anScore(b) - anScore(a))
   : list.filter(x => v === 'all' ? true : v === 'official' ? x.off : x.cat === v);
 async function loadAppleNews(force) {
   if (!APL || lget('dash.apv', 'sw') !== 'news') return;
   const txt = t => String(t || '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;|&#8217;|&#8216;|&rsquo;|&lsquo;/g, '’').replace(/&quot;|&#8220;|&#8221;|&ldquo;|&rdquo;/g, '"').replace(/&#8211;|&#8212;|&ndash;|&mdash;/g, '–').replace(/&nbsp;|&#160;/g, ' ').replace(/&#8230;|&hellip;/g, '…').replace(/\s+/g, ' ').trim();
-  const v = await cached('apl.news2', force ? 0 : 30 * 6e4, async () => {
-    // Each feed only gives 10 stories, so topic feeds and Bing News searches fill in updates, known issues, AppleCare and the stores.
-    const bing = q => `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss&qft=${encodeURIComponent('sortbydate="1"')}`;
-    const got = await Promise.allSettled([['Apple', 'https://www.apple.com/newsroom/rss-feed.rss'], ['MacRumors', 'https://feeds.macrumors.com/MacRumors-All'], ['9to5Mac', 'https://9to5mac.com/feed/'], ['AppleInsider', 'https://appleinsider.com/rss/news/'],
+  const v = await cached('apl.news3', force ? 0 : 30 * 6e4, async () => {
+    // Trusted sources only: Apple itself (Newsroom and its software release notes) and established newsrooms.
+    const got = await Promise.allSettled([['Apple', 'https://www.apple.com/newsroom/rss-feed.rss'], ['Apple', 'https://developer.apple.com/news/releases/rss/releases.rss', 'rel'],
+      ['MacRumors', 'https://feeds.macrumors.com/MacRumors-All'], ['9to5Mac', 'https://9to5mac.com/feed/'], ['AppleInsider', 'https://appleinsider.com/rss/news/'],
       ['9to5Mac', 'https://9to5mac.com/guides/ios/feed/'], ['9to5Mac', 'https://9to5mac.com/guides/iphone/feed/'], ['9to5Mac', 'https://9to5mac.com/guides/applecare/feed/'],
-      ['', bing('iOS bug')], ['', bing('iOS update fixes')], ['', bing('"Apple Store"'), /\b(Apple Stores?|Apple retail|Genius Bar|AppleCare)\b/]].map(async ([src0, u, must]) => {
+      ['The Verge', 'https://www.theverge.com/rss/apple/index.xml'], ['TechCrunch', 'https://techcrunch.com/tag/apple/feed/']].map(async ([src, u, kind]) => {
       const j = await (await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(u))).json(); if (j.status !== 'ok') throw new Error('bad');
-      return j.items.map(i => { if (src0) return i; let link = i.link || ''; try { link = new URL(link).searchParams.get('url') || link; } catch { } return { ...i, link }; }).filter(i => /^https:\/\//.test(i.link || '') && (!must || must.test(i.title || ''))).slice(0, src0 ? 20 : 5).map(i => {
-        let src = src0; if (!src) try { src = new URL(i.link).hostname.replace(/^(www|news)\./, ''); } catch { src = 'News'; }
-        const t = txt(i.title), d = txt(i.description).replace(/\s*(Read more|Continue reading|The post .*)$/i, '').slice(0, 220), off = src === 'Apple';
+      // Apple's release feed: only public releases (customers don't get betas), written as "iOS 27.2.1 is out".
+      const items = kind === 'rel' ? j.items.filter(i => /^(iOS|iPadOS|macOS|watchOS|tvOS|visionOS)\b/.test(i.title) && !/\b(beta|RC)\b/i.test(i.title))
+        .map(i => ({ ...i, title: i.title.replace(/\s*\([^)]*\)\s*$/, '') + ' is out', description: 'Now available as a free software update from Apple.' })) : j.items;
+      return items.filter(i => /^https:\/\//.test(i.link || '')).map(i => {
+    const t = txt(i.title), d = txt(i.description).replace(/\s*(Read more|Continue reading|The post .*)$/i, '').slice(0, 220), off = src === 'Apple';
         return { t, d, url: i.link, src, off, cat: anCat(t + (off ? '' : ' '), off), at: Date.parse(String(i.pubDate).replace(' ', 'T') + 'Z') };
       });
     }));
-    // Search results drift to Android, Windows and the like: keep only stories that are about Apple.
+    // Keep it to confirmed news: no rumors or predictions, no opinion pieces, listicles, deals or fluff, and only stories about Apple.
     const apple = /\b(apple|iphones?|ipads?|macs?|macbooks?|imac|i(pad)?os|macos|watchos|tvos|visionos|airpods|vision pro|homepod|airtag|icloud|siri|facetime|imessage|carplay|face id|touch id|applecare\+?)\b/i, notApple = /\b(android|windows|google|samsung|galaxy|pixel|fitbit|arcade)\b/i;
-    const all = got.flatMap(r => r.status === 'fulfilled' ? r.value : []).filter(x => x.off || (apple.test(x.t) && !notApple.test(x.t))); if (!all.length) throw new Error('none');
+    const all = got.flatMap(r => r.status === 'fulfilled' ? r.value : []).filter(x => x.off || (apple.test(x.t) && !notApple.test(x.t) && x.cat !== 'rumor' && !AN_SKIP.test(x.t))); if (!all.length) throw new Error('none');
     const seen = new Set(), wk = Date.now() - 10 * 864e5, mo = Date.now() - 30 * 864e5;
     return all.filter(x => x.at > (x.cat === 'store' || x.cat === 'issue' ? mo : wk) && !/\b(deals?|save \$|\$\d+ off|discount|sale|sponsored|giveaway|record[- ]low|best .* to buy|gift guide)\b/i.test(x.t))
-      .sort((a, b) => b.at - a.at).filter(x => { const k = x.t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').slice(0, 40); return !seen.has(k) && seen.add(k); })
+      // The same story from several sites shows once: Apple's own post wins, then the earliest report.
+      .sort((a, b) => b.off - a.off || a.at - b.at).filter(x => {
+        const w = new Set(x.t.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(z => z.length > 3 && !/^(apple|apple’s|with|from|that|this|your|into|more|over)$/.test(z)));
+        if ([...seen].some(o => { let n = 0; w.forEach(z => o.has(z) && n++); return n >= 3 && n / Math.min(w.size, o.size) >= 0.5; })) return false;
+        seen.add(w); return true;
+      }).sort((a, b) => b.at - a.at)
       .filter((x, i, l) => x.off || l.slice(0, i).filter(y => !y.off).length < 54);
   });
   APL.news = v || APL.news || [];
   const el = $('#apple'); if (el) el.outerHTML = appleCard();
 }
 const anAge = t => { const m = Math.max(1, Math.round((Date.now() - t) / 6e4)); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
-const anRow = (x, long) => `<a class="mvr an-r" href="${esc(x.url)}" target="_blank" rel="noopener"><span class="mv-t"><b class="wrap2">${esc(x.t)}</b>${long && x.d ? `<span class="an-d">${esc(x.d)}</span>` : ''}<small>${x.off ? '<i class="an-tag off">Official</i>' : `<i class="an-tag ${x.cat}">${AN_TAG[x.cat]}</i>`}${esc(x.src === 'Apple' ? 'Apple Newsroom' : x.src)} · ${anAge(x.at)}</small></span></a>`;
+const anRow = (x, long) => `<a class="mvr an-r" href="${esc(x.url)}" target="_blank" rel="noopener"><span class="mv-t"><b class="wrap2">${esc(x.t)}</b>${long && x.d ? `<span class="an-d">${esc(x.d)}</span>` : ''}<small>${x.off ? '<i class="an-tag off">Official</i>' : `<i class="an-tag ${x.cat}">${AN_TAG[x.cat]}</i>`}${esc(x.off ? (/newsroom/.test(x.url) ? 'Apple Newsroom' : 'Apple') : x.src)} · ${anAge(x.at)}</small></span></a>`;
 const anChips = (v, list) => `<div class="chip-row an-chips">${Object.entries(AN_CATS).map(([k, n]) => { const c = anPick(list, k).length; return k !== 'all' && k !== 'work' && !c ? '' : `<button class="habit-chip ${v === k ? 'on' : ''}" data-a="anFilter" data-v="${k}">${n}${k === 'all' || k === 'work' ? '' : ` <small>${c}</small>`}</button>`; }).join('')}</div>`;
 // "Before your 2 PM shift" when a shift starts in the next 18 hours, so the list reads as a quick brief.
 function anShiftNote() {
@@ -1230,7 +1238,7 @@ function anShiftNote() {
 function appleNewsSheet() {
   const draw = () => { const v = anView(), list = anPick(APL.news || [], v);
     return `<div class="sheet-head"><div class="sheet-title" style="margin:0">Apple news</div><div class="spacer"></div><button class="ghost" data-a="closeSheet">Done</button></div>
-    ${anChips(v, APL.news || [])}<p class="muted an-help">${v === 'rumor' ? 'Rumors aren’t confirmed by Apple. Good to know, not to promise customers.' : v === 'work' ? 'Updates, known issues, products, store and AppleCare news, and everything from Apple. Rumors are left out.' : v === 'official' ? 'Straight from Apple Newsroom.' : ''}</p>
+    ${anChips(v, APL.news || [])}<p class="muted an-help">${v === 'work' ? 'Updates, known issues, products, store and AppleCare news, and everything from Apple.' : v === 'all' ? 'Confirmed news only, from Apple and established Apple newsrooms. Rumors, predictions and opinion pieces are left out.' : v === 'official' ? 'Straight from Apple Newsroom.' : ''}</p>
     <div id="an-list">${list.length ? list.map(x => anRow(x, true)).join('') : '<div class="muted">Nothing here from the last 10 days.</div>'}</div>`; };
   APL._anSheet = draw;
   openSheet(`<div id="an-sheet">${draw()}</div>`, { full: true, onClose: () => { APL._anSheet = null; } });

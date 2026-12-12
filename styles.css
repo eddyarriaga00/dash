@@ -1151,3 +1151,8 @@ body::before { display: none; }                                   /* flat backgr
 .an-help { font-size: 12.5px; margin: 6px 0 4px; }
 .an-help:empty { display: none; }
 .an-more { border: 0; background: none; cursor: pointer; padding: 0; font: inherit; }
+
+/* ---------- v55: never let the page scroll sideways ---------- */
+.quick-add input, .quick-add .input { min-width: 0; }
+html, body { overflow-x: clip; max-width: 100%; }
+.card { min-width: 0; max-width: 100%; }

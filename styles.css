@@ -1170,8 +1170,9 @@ html, body { overflow-x: clip; max-width: 100%; }
    so the fold falls in the gap between them instead of through a card. */
 @media (min-width: 640px) {
   #view { max-width: 720px; padding-left: max(24px, env(safe-area-inset-left)); padding-right: max(24px, env(safe-area-inset-right)); }
+  #view:has(#hpane) { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
   #view:has(#hpane) { max-width: 1060px; }
-  #hpane:has(> .hcol) { display: flex; align-items: flex-start; gap: 28px; }
+  #hpane:has(> .hcol) { display: flex; align-items: flex-start; gap: 16px; }
   .hcol { flex: 1 1 0; min-width: 0; }
   .hc + .hc { margin-top: 14px; }
   .hc:has(> [hidden]:only-child), .hc:has(> span:empty:only-child), .hc:empty { display: none; }
@@ -1180,10 +1181,16 @@ html, body { overflow-x: clip; max-width: 100%; }
 }
 /* Open and turned sideways: three columns. */
 @media (min-width: 900px) {
-  #hpane:has(> .hcol) { gap: 22px; }
+  #hpane:has(> .hcol) { gap: 16px; }
+  .hc { zoom: .87; }
 }
 
 /* ---------- v57: steadier ---------- */
 /* Safari only honours this on the root: no rubber-band dragging of the whole page past its top, bottom or sides. */
 html, body { overscroll-behavior: none; }
 .hours, .chip-row, .cd-row, .htabs { overscroll-behavior-x: contain; }
+
+/* ---------- v58: cards in columns keep their phone layout ---------- */
+/* A column on the open Duo is narrower than a phone, so each card is laid out at phone width and scaled down a touch instead of being squeezed. */
+@media (min-width: 640px) and (max-width: 899.98px) { .hc { zoom: .9; } }
+@media (min-width: 640px) { .hcol .links { grid-template-columns: repeat(5, 1fr); } }

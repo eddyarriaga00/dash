@@ -2529,42 +2529,41 @@ function viewHome() {
   const pick = tabs.find(x => x.t[0] === cur) || tabs[0];
   const ids = pick ? cardsOf(pick.t[2]) : [], parts = ids.map(c => [c, P[c]()]).filter(([, x]) => x && !/^<span id="week" hidden>/.test(x));
   let html = parts.map(x => x[1]).join('\n');
-  const nCols = homeCols();
-  if (nCols > 1 && parts.length > 1 && /<(section|div|a|button)\b/.test(html)) {
-    // Which column each card goes in is decided once per app session (from the heights measured last time), so cards never hop.
-    const key = nCols + '|' + parts.map(x => x[0]).join(','), seenH = cardHeights();
-    let plan = COL_PLAN.get(key);
-    if (!plan) {
-      const hs = Array(nCols).fill(0); plan = {};
-      for (const [c, x] of parts) { const w = seenH[c] ? seenH[c] / 300 : /^<span[^>]*hidden/.test(x) ? 0 : CARD_H[c] || 1, i = hs.indexOf(Math.min(...hs)); hs[i] += w; plan[c] = i; }
-      COL_PLAN.set(key, plan);
-    }
-    const cols = Array.from({ length: nCols }, () => []);
-    for (const [c, x] of parts) cols[plan[c]].push(`<div class="hc" data-c="${c}">${x}</div>`);
-    html = cols.map(a => `<div class="hcol">${a.join('\n')}</div>`).join('');
-    clearTimeout(viewHome.mt); viewHome.mt = setTimeout(measureCards, 6000);
-  }
+  const some = /<(section|div|a|button)\b/.test(html);
+  if (some) html = parts.map(([c, x]) => `<div class="hc" data-c="${c}">${x}</div>`).join('\n');
   const bar = `<nav class="htabs" role="tablist">${tabs.map(({ t }) => `<button role="tab" class="htab ${t === pick.t ? 'on' : ''}" aria-selected="${t === pick.t}" data-a="homeTab" data-v="${t[0]}">${t[1]}</button>`).join('')}</nav>`;
-  const body = `${tabs.length > 1 ? bar : ''}<div id="hpane" data-tab="${pick ? pick.t[0] : ''}">${html && /<(section|div|a|button)\b/.test(html) ? html : '<div class="card muted" style="text-align:center">Nothing here yet. Turn cards on in Customize home.</div>'}</div>`;
+  const body = `${tabs.length > 1 ? bar : ''}<div id="hpane" data-tab="${pick ? pick.t[0] : ''}">${html && some ? html : '<div class="card muted" style="text-align:center">Nothing here yet. Turn cards on in Customize home.</div>'}</div>`;
   return hero + (drawn.brief = brief()) + body + `
   <div class="home-foot"><button class="chip" data-a="weeklyReview">📊 Weekly review</button><button class="chip" data-a="customizeHome">⚙️ Customize home</button></div>`;
 }
 
 // One row at the top of home: the few things that matter right now.
 const HTABS = [['today', 'Today', ['top', 'today']], ['work', 'Work', ['work']], ['fun', 'Fun', ['fun', 'gta']], ['money', 'Money', ['money']], ['tools', 'Tools', ['tools']]];
-// How many columns home gets: 1 on a phone or the folded Duo, 2 on the open Duo, 3 when it is open and sideways.
-const homeCols = () => innerWidth >= 900 ? 3 : innerWidth >= 640 ? 2 : 1;
-const COL_PLAN = new Map();
-const cardHeights = () => { try { return JSON.parse(localStorage.getItem('dash.cardh')) || {}; } catch { return {}; } };
-function measureCards() {
-  const els = $$('#hpane .hc'); if (!els.length) return;
-  const h = cardHeights(); els.forEach(e => { h[e.dataset.c] = e.offsetHeight; });
-  try { localStorage.setItem('dash.cardh', JSON.stringify(h)); } catch { }
+/* Neat home cards: a long card is cut to one standard height with a "Show more" arrow, and cards side by side share a height.
+   Which cards you opened is remembered on this device. */
+const CARD_CAP = 340, CARD_FULL = new Set(['sticky', 'wxalert', 'moneySum', 'tools']);
+const openCards = () => { try { return new Set(JSON.parse(localStorage.getItem('dash.opencards')) || []); } catch { return new Set(); } };
+function tidyCards() {
+  const all = $$('#hpane .hc'); if (!all.length) return;
+  const open = openCards();
+  for (const w of all) {
+    const card = w.firstElementChild, c = w.dataset.c; let btn = w.querySelector(':scope > .hc-more');
+    let long = false;
+    if (card && card !== btn && !card.hidden && !CARD_FULL.has(c)) { w.classList.add('measure'); long = card.offsetHeight > CARD_CAP + 70; w.classList.remove('measure'); }
+    const isOpen = long && open.has(c), clip = long && !isOpen;
+    if (w.classList.contains('clip') !== clip) w.classList.toggle('clip', clip);
+    if (w.classList.contains('open') !== isOpen) w.classList.toggle('open', isOpen);
+    if (!long) { if (btn) btn.remove(); continue; }
+    const label = isOpen ? 'Show less' : 'Show more';
+    if (!btn) { btn = document.createElement('button'); btn.className = 'hc-more'; btn.dataset.a = 'cardMore'; btn.dataset.c = c; w.appendChild(btn); }
+    if (btn.dataset.l !== label) { btn.dataset.l = label; btn.setAttribute('aria-expanded', String(isOpen)); btn.innerHTML = `<span>${label}</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${isOpen ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'}"/></svg>`; }
+  }
+  // A card opened in full shouldn't stretch its neighbours in the same row.
+  const tops = new Set(all.filter(w => w.classList.contains('open')).map(w => w.offsetTop));
+  for (const w of all) { const ns = !w.classList.contains('open') && tops.has(w.offsetTop); if (w.classList.contains('ns') !== ns) w.classList.toggle('ns', ns); }
 }
-// Rough card heights (1 = a normal card), used only to spread cards evenly over the columns.
-const CARD_H = { sticky: .3, wxalert: .4, routine: 1.2, weather: 1.8, week: 2.4, work: 1.6, today: 1.2, tasks: 1.4, agenda: 1.3, mood: .7, moneySum: .5, pay: 1.2, spend: 1.5, monthSpend: 1.6, bills: 1.2,
-  stocks: 1.2, nba: 1.6, ufc: 1.4, movies: 1.5, trailers: 1.4, stream: 1.5, tv: 1.3, fortnite: 1.4, gta: 1.7, apple: 1.8, links: 1, qr: .9, tools: 1.3, countdowns: 1 };
-{ let n = homeCols(), t; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => { if (homeCols() !== n) { n = homeCols(); if (S.tab === 'home' && !$('#sheet-root').innerHTML) render(false); } }, 120); }); }
+{ let t; new MutationObserver(() => { if (t) return; t = setTimeout(() => { t = 0; if (S.tab === 'home') tidyCards(); }, 60); }).observe(document.documentElement, { childList: true, subtree: true });
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => S.tab === 'home' && tidyCards(), 150); }); }
 function homeTab() { try { return localStorage.getItem('dash.htab') || 'today'; } catch { return 'today'; } }
 function setHomeTab(v) { try { localStorage.setItem('dash.htab', v); } catch { } }
 function brief() {
@@ -3613,6 +3612,9 @@ const A = {
     const box = $('#an-sheet'); if (box && APL._anSheet) box.innerHTML = APL._anSheet();
     $$('.an-chips .habit-chip.on').forEach(b => { const row = b.parentElement; row.scrollLeft = b.offsetLeft - (row.clientWidth - b.offsetWidth) / 2; }); },
   anAll: () => { hapt(); appleNewsSheet(); },
+  cardMore: el => { hapt(); const o = openCards(), c = el.dataset.c, w = el.closest('.hc'); o.has(c) ? o.delete(c) : o.add(c);
+    try { localStorage.setItem('dash.opencards', JSON.stringify([...o])); } catch { }
+    tidyCards(); if (w && !o.has(c) && w.getBoundingClientRect().top < 90) w.scrollIntoView({ block: 'start' }); scrollBy(0, !o.has(c) && w && w.getBoundingClientRect().top < 100 ? -100 : 0); },
   aplView: el => { if (el.classList.contains('on')) return; lset('dash.apv', el.dataset.v); hapt(); const c = $('#apple'); if (c) c.outerHTML = appleCard(); loadAppleNews(); },
   gamePick: el => {
     if (el.classList.contains('on')) return; try { localStorage.setItem('dash.gm', el.dataset.v); } catch { } hapt();

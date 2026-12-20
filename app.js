@@ -2527,7 +2527,23 @@ function viewHome() {
   const tabs = HTABS.map(t => ({ t, n: cardsOf(t[2]).length, at: Math.min(...t[2].map(id => secs.findIndex(x => x[0] === id)).filter(i => i >= 0)) }))
     .filter(x => x.n).sort((a, b) => (a.t[0] === 'today' ? -1 : b.t[0] === 'today' ? 1 : a.at - b.at));
   const pick = tabs.find(x => x.t[0] === cur) || tabs[0];
-  const html = pick ? cardsOf(pick.t[2]).map(c => P[c]()).filter(x => x && !/^<span id="week" hidden>/.test(x)).join('\n') : '';
+  const ids = pick ? cardsOf(pick.t[2]) : [], parts = ids.map(c => [c, P[c]()]).filter(([, x]) => x && !/^<span id="week" hidden>/.test(x));
+  let html = parts.map(x => x[1]).join('\n');
+  const nCols = homeCols();
+  if (nCols > 1 && parts.length > 1 && /<(section|div|a|button)\b/.test(html)) {
+    // Which column each card goes in is decided once per app session (from the heights measured last time), so cards never hop.
+    const key = nCols + '|' + parts.map(x => x[0]).join(','), seenH = cardHeights();
+    let plan = COL_PLAN.get(key);
+    if (!plan) {
+      const hs = Array(nCols).fill(0); plan = {};
+      for (const [c, x] of parts) { const w = seenH[c] ? seenH[c] / 300 : /^<span[^>]*hidden/.test(x) ? 0 : CARD_H[c] || 1, i = hs.indexOf(Math.min(...hs)); hs[i] += w; plan[c] = i; }
+      COL_PLAN.set(key, plan);
+    }
+    const cols = Array.from({ length: nCols }, () => []);
+    for (const [c, x] of parts) cols[plan[c]].push(`<div class="hc" data-c="${c}">${x}</div>`);
+    html = cols.map(a => `<div class="hcol">${a.join('\n')}</div>`).join('');
+    clearTimeout(viewHome.mt); viewHome.mt = setTimeout(measureCards, 6000);
+  }
   const bar = `<nav class="htabs" role="tablist">${tabs.map(({ t }) => `<button role="tab" class="htab ${t === pick.t ? 'on' : ''}" aria-selected="${t === pick.t}" data-a="homeTab" data-v="${t[0]}">${t[1]}</button>`).join('')}</nav>`;
   const body = `${tabs.length > 1 ? bar : ''}<div id="hpane" data-tab="${pick ? pick.t[0] : ''}">${html && /<(section|div|a|button)\b/.test(html) ? html : '<div class="card muted" style="text-align:center">Nothing here yet. Turn cards on in Customize home.</div>'}</div>`;
   return hero + (drawn.brief = brief()) + body + `
@@ -2536,6 +2552,19 @@ function viewHome() {
 
 // One row at the top of home: the few things that matter right now.
 const HTABS = [['today', 'Today', ['top', 'today']], ['work', 'Work', ['work']], ['fun', 'Fun', ['fun', 'gta']], ['money', 'Money', ['money']], ['tools', 'Tools', ['tools']]];
+// How many columns home gets: 1 on a phone or the folded Duo, 2 on the open Duo, 3 when it is open and sideways.
+const homeCols = () => innerWidth >= 900 ? 3 : innerWidth >= 640 ? 2 : 1;
+const COL_PLAN = new Map();
+const cardHeights = () => { try { return JSON.parse(localStorage.getItem('dash.cardh')) || {}; } catch { return {}; } };
+function measureCards() {
+  const els = $$('#hpane .hc'); if (!els.length) return;
+  const h = cardHeights(); els.forEach(e => { h[e.dataset.c] = e.offsetHeight; });
+  try { localStorage.setItem('dash.cardh', JSON.stringify(h)); } catch { }
+}
+// Rough card heights (1 = a normal card), used only to spread cards evenly over the columns.
+const CARD_H = { sticky: .3, wxalert: .4, routine: 1.2, weather: 1.8, week: 2.4, work: 1.6, today: 1.2, tasks: 1.4, agenda: 1.3, mood: .7, moneySum: .5, pay: 1.2, spend: 1.5, monthSpend: 1.6, bills: 1.2,
+  stocks: 1.2, nba: 1.6, ufc: 1.4, movies: 1.5, trailers: 1.4, stream: 1.5, tv: 1.3, fortnite: 1.4, gta: 1.7, apple: 1.8, links: 1, qr: .9, tools: 1.3, countdowns: 1 };
+{ let n = homeCols(), t; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => { if (homeCols() !== n) { n = homeCols(); if (S.tab === 'home' && !$('#sheet-root').innerHTML) render(false); } }, 120); }); }
 function homeTab() { try { return localStorage.getItem('dash.htab') || 'today'; } catch { return 'today'; } }
 function setHomeTab(v) { try { localStorage.setItem('dash.htab', v); } catch { } }
 function brief() {
@@ -3097,11 +3126,13 @@ function navScroll() {
 addEventListener('scroll', navScroll, { passive: true });
 // Swipe left or right on home to move between its tabs.
 {
-  let sx = 0, sy = 0, ok = false;
-  addEventListener('touchstart', e => { const t = e.touches[0]; ok = S.tab === 'home' && !!e.target.closest('#hpane') && !e.target.closest('.cd-row, .chip-row, input, textarea, .sheet'); sx = t.clientX; sy = t.clientY; }, { passive: true });
+  let sx = 0, sy = 0, st = 0, ok = false;
+  addEventListener('touchstart', e => { const t = e.touches[0]; ok = S.tab === 'home' && e.touches.length === 1 && !!e.target.closest('#hpane') && !e.target.closest('input, textarea, select, .sheet, .swipe');
+    for (let n = e.target; ok && n && n.id !== 'hpane'; n = n.parentElement) if (n.scrollWidth > n.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(n).overflowX)) ok = false;
+    sx = t.clientX; sy = t.clientY; st = Date.now(); }, { passive: true });
   addEventListener('touchend', e => {
     if (!ok) return; ok = false; const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
-    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2) return;
+    if (Math.abs(dx) < 90 || Math.abs(dx) < Math.abs(dy) * 3 || Date.now() - st > 600) return;
     const btns = $$('.htabs .htab'), i = btns.findIndex(b => b.classList.contains('on')), next = btns[i + (dx < 0 ? 1 : -1)];
     if (next) { A.homeTab(next); const nb = $('.htabs .htab.on'); if (nb) nb.scrollIntoView({ inline: 'center', block: 'nearest' }); }
   }, { passive: true });

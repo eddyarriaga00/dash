@@ -1171,13 +1171,19 @@ html, body { overflow-x: clip; max-width: 100%; }
 @media (min-width: 640px) {
   #view { max-width: 720px; padding-left: max(24px, env(safe-area-inset-left)); padding-right: max(24px, env(safe-area-inset-right)); }
   #view:has(#hpane) { max-width: 1060px; }
-  #hpane { columns: 2; column-gap: 28px; }
-  #hpane > * { break-inside: avoid; margin: 0 0 14px !important; }
-  #hpane > [hidden], #hpane > span:empty { display: none; }
+  #hpane:has(> .hcol) { display: flex; align-items: flex-start; gap: 28px; }
+  .hcol { flex: 1 1 0; min-width: 0; }
+  .hc + .hc { margin-top: 14px; }
+  .hc:has(> [hidden]:only-child), .hc:has(> span:empty:only-child), .hc:empty { display: none; }
   .sheet { max-width: 640px; }
   #toast { max-width: 560px; }
 }
 /* Open and turned sideways: three columns. */
 @media (min-width: 900px) {
-  #hpane { columns: 3; column-gap: 22px; }
+  #hpane:has(> .hcol) { gap: 22px; }
 }
+
+/* ---------- v57: steadier ---------- */
+/* Safari only honours this on the root: no rubber-band dragging of the whole page past its top, bottom or sides. */
+html, body { overscroll-behavior: none; }
+.hours, .chip-row, .cd-row, .htabs { overscroll-behavior-x: contain; }

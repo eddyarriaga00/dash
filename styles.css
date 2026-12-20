@@ -1156,3 +1156,28 @@ body::before { display: none; }                                   /* flat backgr
 .quick-add input, .quick-add .input { min-width: 0; }
 html, body { overflow-x: clip; max-width: 100%; }
 .card { min-width: 0; max-width: 100%; }
+
+/* ---------- v56: iPhone Duo ---------- */
+/* Folded (outer screen, about 380px wide): keep clear of the side safe areas and give text a bit more room. */
+#view { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+#tabs { padding-left: max(10px, env(safe-area-inset-left), calc(50% - 300px)); padding-right: max(10px, env(safe-area-inset-right), calc(50% - 300px)); }
+@media (max-width: 400px) {
+  .hero h1 { font-size: 27px; }
+  .htab { padding: 8px 10px; font-size: 13.5px; }
+  .card { padding: 14px; }
+}
+/* Open (inner screen): other pages get a comfortable reading width, home lays its cards out in columns
+   so the fold falls in the gap between them instead of through a card. */
+@media (min-width: 640px) {
+  #view { max-width: 720px; padding-left: max(24px, env(safe-area-inset-left)); padding-right: max(24px, env(safe-area-inset-right)); }
+  #view:has(#hpane) { max-width: 1060px; }
+  #hpane { columns: 2; column-gap: 28px; }
+  #hpane > * { break-inside: avoid; margin: 0 0 14px !important; }
+  #hpane > [hidden], #hpane > span:empty { display: none; }
+  .sheet { max-width: 640px; }
+  #toast { max-width: 560px; }
+}
+/* Open and turned sideways: three columns. */
+@media (min-width: 900px) {
+  #hpane { columns: 3; column-gap: 22px; }
+}
